@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Goog-Yelp — Review Cross-Poster Hub</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-badge">Y → G</div>
+      <div>
+        <h1>Goog-Yelp Review Hub</h1>
+        <p class="subtitle">Cross-post restaurant &amp; landmark reviews from Yelp to Google Maps</p>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <div class="mode-pill" title="Default posting behavior on Google Maps">
+        <span class="mode-label">Maps Mode:</span>
+        <select id="global-mode-select" aria-label="Google Maps submission mode">
+          <option value="prefill">Pre-fill (Safe)</option>
+          <option value="auto">Auto-Submit (High Confidence)</option>
+        </select>
+      </div>
+      <span id="extension-badge" class="ext-badge ext-disconnected" title="Chrome Extension bridge status">
+        Extension: Checking…
+      </span>
+      <button id="btn-new-review" class="btn btn-primary">+ Draft Review</button>
+      <button id="btn-settings" class="btn btn-ghost">Settings</button>
+      <button id="btn-export" class="btn btn-ghost">Export JSON</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="stats-grid" aria-label="Review counts">
+      <div class="stat-card">
+        <span class="stat-label">Total Captured</span>
+        <strong id="stat-total" class="stat-value">0</strong>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Pending</span>
+        <strong id="stat-pending" class="stat-value accent-amber">0</strong>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Posted to Maps</span>
+        <strong id="stat-posted" class="stat-value accent-green">0</strong>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Skipped / Failed</span>
+        <strong id="stat-other" class="stat-value accent-muted">0</strong>
+      </div>
+    </section>
+
+    <section class="toolbar">
+      <div class="filter-tabs" role="tablist">
+        <button class="tab active" data-status="all">All</button>
+        <button class="tab" data-status="pending">Pending</button>
+        <button class="tab" data-status="in_progress">In Progress</button>
+        <button class="tab" data-status="posted">Posted</button>
+        <button class="tab" data-status="skipped">Skipped</button>
+        <button class="tab" data-status="failed">Failed</button>
+      </div>
+      <div class="search-wrap">
+        <input id="search-input" type="search" placeholder="Search places, addresses, or review text…" />
+      </div>
+    </section>
+
+    <section id="reviews-list" class="reviews-list" aria-live="polite"></section>
+  </main>
+
+  <!-- Draft / Edit Review Modal -->
+  <dialog id="review-modal" class="modal">
+    <form id="review-form" method="dialog">
+      <div class="modal-header">
+        <h2 id="review-modal-title">Draft Review</h2>
+        <button type="button" class="icon-btn" data-close="review-modal">✕</button>
+      </div>
+      <input type="hidden" id="form-review-id" />
+      <div class="form-grid">
+        <label>
+          Place Name *
+          <input type="text" id="form-place-name" required placeholder="e.g., Tartine Bakery" />
+        </label>
+        <label>
+          Address / City
+          <input type="text" id="form-place-address" placeholder="e.g., 600 Guerrero St, San Francisco, CA" />
+        </label>
+        <label>
+          Category
+          <input type="text" id="form-category" placeholder="e.g., Restaurant, Landmark, Cafe" />
+        </label>
+        <label>
+          Star Rating *
+          <select id="form-rating" required>
+            <option value="5">★★★★★ (5 stars)</option>
+            <option value="4">★★★★☆ (4 stars)</option>
+            <option value="3">★★★☆☆ (3 stars)</option>
+            <option value="2">★★☆☆☆ (2 stars)</option>
+            <option value="1">★☆☆☆☆ (1 star)</option>
+          </select>
+        </label>
+      </div>
+      <label class="full-width">
+        Yelp URL (optional)
+        <input type="url" id="form-yelp-url" placeholder="https://www.yelp.com/biz/..." />
+      </label>
+      <label class="full-width">
+        Review Text *
+        <textarea id="form-review-text" rows="5" required placeholder="Write or paste your review here…"></textarea>
+      </label>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-close="review-modal">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Review</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Settings Modal -->
+  <dialog id="settings-modal" class="modal">
+    <form id="settings-form" method="dialog">
+      <div class="modal-header">
+        <h2>Hub &amp; Cross-Post Settings</h2>
+        <button type="button" class="icon-btn" data-close="settings-modal">✕</button>
+      </div>
+      <label class="full-width">
+        Default Google Maps Submission Mode
+        <select id="setting-mode">
+          <option value="prefill">Pre-fill (Safe) — Match place, set stars &amp; text, wait for your Post click</option>
+          <option value="auto">Auto-Submit — Click Post automatically when match confidence meets threshold</option>
+        </select>
+      </label>
+      <label class="full-width">
+        Auto-Submit Confidence Threshold (0.50 – 1.00)
+        <input type="number" id="setting-threshold" min="0.50" max="1.00" step="0.05" value="0.85" />
+        <small>If a Google Maps match is below this score, Auto-Submit automatically pauses in Safe mode.</small>
+      </label>
+      <label class="full-width">
+        Google Places API (New) Key (optional)
+        <input type="password" id="setting-api-key" placeholder="AIza... (optional for exact writeAReviewUri lookup)" />
+        <small>Not required. If provided, "Find Google Match" uses Places Text Search to get a direct review link.</small>
+      </label>
+      <label class="checkbox-row">
+        <input type="checkbox" id="setting-attribution" />
+        <span>Append custom footer note when cross-posting</span>
+      </label>
+      <label class="full-width">
+        Custom Footer Note
+        <input type="text" id="setting-attribution-text" placeholder="e.g., Originally reviewed on Yelp" />
+      </label>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-close="settings-modal">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Settings</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast hidden" role="status"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

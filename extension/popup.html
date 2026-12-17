@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Goog-Yelp Cross-Poster</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="header">
+    <div class="title-row">
+      <span class="logo">Y → G</span>
+      <div>
+        <h1>Goog-Yelp</h1>
+        <p id="hub-status" class="status-line">Checking Local Hub…</p>
+      </div>
+    </div>
+    <button id="btn-open-hub" class="btn btn-ghost" title="Open Local Review Hub Dashboard">Hub ↗</button>
+  </header>
+
+  <section class="mode-box">
+    <label for="mode-select">Google Maps Mode:</label>
+    <select id="mode-select">
+      <option value="prefill">Pre-fill (Safe)</option>
+      <option value="auto">Auto-Submit (High Confidence)</option>
+    </select>
+  </section>
+
+  <section id="capture-section" class="card">
+    <h2>Current Page / Quick Draft</h2>
+    <input id="place-name" type="text" placeholder="Place name (e.g., Tartine Bakery)" />
+    <input id="place-address" type="text" placeholder="Address / City" />
+    <div class="row-2">
+      <select id="rating">
+        <option value="5">★★★★★ (5)</option>
+        <option value="4">★★★★☆ (4)</option>
+        <option value="3">★★★☆☆ (3)</option>
+        <option value="2">★★☆☆☆ (2)</option>
+        <option value="1">★☆☆☆☆ (1)</option>
+      </select>
+      <button id="btn-capture-profile" class="btn btn-ghost hidden">Queue All Profile</button>
+    </div>
+    <textarea id="review-text" rows="3" placeholder="Paste or edit your review text…"></textarea>
+    <div class="row-2">
+      <button id="btn-save-only" class="btn btn-ghost">Save to Queue</button>
+      <button id="btn-crosspost-now" class="btn btn-primary">Cross-Post → Maps</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="queue-header">
+      <h2>Recent Queue</h2>
+      <span id="queue-count" class="muted">0</span>
+    </div>
+    <ul id="queue-list" class="queue-list"></ul>
+  </section>
+
+  <script src="popup.js"></script>
+</body>
+</html>
