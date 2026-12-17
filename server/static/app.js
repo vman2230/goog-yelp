@@ -52,6 +52,61 @@ function renderStars(rating) {
   return "★".repeat(count) + "☆".repeat(5 - count);
 }
 
+function copyToClipboardSyncFallback(text) {
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "-9999px";
+    ta.style.left = "-9999px";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, ta.value.length);
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function copyToClipboard(text) {
+  // Always run synchronous copy first so user-gesture context stays intact on iOS Chrome/Safari.
+  const syncOk = copyToClipboardSyncFallback(text);
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).catch(() => {});
+    return true;
+  }
+  return syncOk;
+}
+
+function buildReviewTextWithFooter(review) {
+  let text = review.review_text || "";
+  if (state.settings.append_yelp_attribution && state.settings.attribution_text) {
+    text = `${text}\n\n${state.settings.attribution_text}`;
+  }
+  return text;
+}
+
+function buildYelpUrl(review) {
+  if (review.yelp_url) return review.yelp_url;
+  const params = new URLSearchParams({ find_desc: review.place_name || "" });
+  if (review.place_address) params.set("find_loc", review.place_address);
+  return `https://www.yelp.com/search?${params.toString()}`;
+}
+
+function buildGoogleMapsUrl(review) {
+  return (
+    review.google_write_review_url ||
+    review.google_maps_url ||
+    `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+      `${review.place_name} ${review.place_address || ""}`.trim()
+    )}`
+  );
+}
+
 function updateStats(stats) {
   els.statTotal.textContent = stats.total || 0;
   els.statPending.textContent = stats.pending || 0;
@@ -118,8 +173,14 @@ function renderReviews() {
           </div>
 
           <div class="review-actions">
-            <button class="btn btn-primary" data-action="crosspost" data-mode="prefill">Cross-Post (Pre-fill)</button>
-            <button class="btn" data-action="crosspost" data-mode="auto">Cross-Post (Auto-Submit)</button>
+            ${
+              state.extensionConnected
+                ? `<button class="btn btn-primary" data-action="crosspost" data-mode="prefill">Cross-Post (Pre-fill)</button>
+                   <button class="btn" data-action="crosspost" data-mode="auto">Cross-Post (Auto-Submit)</button>`
+                : `<button class="btn btn-primary" data-action="crosspost" data-mode="prefill">Copy &amp; Open Google Maps</button>`
+            }
+            <button class="btn" data-action="open-yelp">Copy &amp; Open Yelp</button>
+            <button class="btn btn-ghost" data-action="copy-text">Copy Text</button>
             <button class="btn btn-ghost" data-action="resolve">Find Google Match</button>
             ${r.status !== "posted" ? `<button class="btn btn-success" data-action="mark-posted">Mark Posted</button>` : ""}
             <button class="btn btn-ghost" data-action="edit">Edit</button>
@@ -184,17 +245,13 @@ function dispatchToExtension(type, payload) {
 
 async function triggerCrossPost(review, modeOverride) {
   const mode = modeOverride || state.settings.submission_mode || "prefill";
-  let textToPost = review.review_text;
-  if (state.settings.append_yelp_attribution && state.settings.attribution_text) {
-    textToPost = `${textToPost}\n\n${state.settings.attribution_text}`;
-  }
-
-  await api(`/api/reviews/${review.id}`, {
-    method: "PATCH",
-    body: JSON.stringify({ status: "in_progress", last_error: "" }),
-  });
+  const textToPost = buildReviewTextWithFooter(review);
 
   if (state.extensionConnected) {
+    await api(`/api/reviews/${review.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status: "in_progress", last_error: "" }),
+    });
     dispatchToExtension("START_CROSSPOST", {
       review: { ...review, review_text: textToPost },
       mode,
@@ -202,19 +259,19 @@ async function triggerCrossPost(review, modeOverride) {
     });
     showToast(`Sent "${review.place_name}" to Chrome Extension (${mode} mode).`);
   } else {
-    try {
-      await navigator.clipboard.writeText(textToPost);
-      showToast("Review text copied to clipboard! Opening Google Maps…");
-    } catch {
-      showToast("Opening Google Maps (install/enable Chrome Extension for auto-fill).");
-    }
-    const targetUrl =
-      review.google_write_review_url ||
-      review.google_maps_url ||
-      `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-        `${review.place_name} ${review.place_address || ""}`.trim()
-      )}`;
+    // Run copy + window.open synchronously inside the tap gesture so iOS Chrome never blocks them.
+    const copied = copyToClipboard(textToPost);
+    const targetUrl = buildGoogleMapsUrl(review);
     window.open(targetUrl, "_blank", "noopener");
+    await api(`/api/reviews/${review.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status: "in_progress", last_error: "" }),
+    });
+    showToast(
+      copied
+        ? "Copied review text! Opening Google Maps — tap stars & paste."
+        : "Opening Google Maps (use Copy Text if clipboard prompt blocked)."
+    );
   }
   await loadReviews();
 }
@@ -225,9 +282,11 @@ window.addEventListener("message", (event) => {
   if (event.data.source !== "goog-yelp-extension") return;
 
   if (event.data.type === "EXTENSION_PONG" || event.data.type === "EXTENSION_READY") {
+    const wasConnected = state.extensionConnected;
     state.extensionConnected = true;
     els.extBadge.textContent = "Extension: Connected";
     els.extBadge.className = "ext-badge ext-connected";
+    if (!wasConnected) renderReviews();
   } else if (event.data.type === "REVIEW_UPDATED") {
     loadReviews();
   }
@@ -263,6 +322,9 @@ els.globalMode.addEventListener("change", async (e) => {
 });
 
 document.getElementById("btn-new-review").addEventListener("click", () => openReviewModal());
+document.getElementById("btn-mobile-guide").addEventListener("click", () => {
+  document.getElementById("mobile-modal").showModal();
+});
 document.getElementById("btn-settings").addEventListener("click", () => openSettingsModal());
 document.getElementById("btn-export").addEventListener("click", async () => {
   const data = await api("/api/export");
@@ -333,6 +395,13 @@ els.reviewsList.addEventListener("click", async (e) => {
   try {
     if (action === "crosspost") {
       await triggerCrossPost(review, btn.dataset.mode);
+    } else if (action === "open-yelp") {
+      const copied = copyToClipboard(buildReviewTextWithFooter(review));
+      window.open(buildYelpUrl(review), "_blank", "noopener");
+      showToast(copied ? "Copied review text! Opening Yelp…" : "Opening Yelp…");
+    } else if (action === "copy-text") {
+      const copied = copyToClipboard(buildReviewTextWithFooter(review));
+      showToast(copied ? "Review text copied!" : "Unable to copy automatically — use Edit to select.");
     } else if (action === "resolve") {
       const res = await api(`/api/reviews/${id}/resolve`, { method: "POST", body: "{}" });
       if (res.lookup?.matched) {

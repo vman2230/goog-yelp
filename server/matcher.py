@@ -102,6 +102,14 @@ def build_google_maps_search_url(place_name: str, place_address: str = "") -> st
     return f"https://www.google.com/maps/search/?{encoded}"
 
 
+def build_yelp_search_url(place_name: str, place_address: str = "") -> str:
+    """Construct a Yelp search URL for a place name and optional address."""
+    params: dict[str, str] = {"find_desc": place_name.strip()}
+    if place_address and place_address.strip():
+        params["find_loc"] = place_address.strip()
+    return f"https://www.yelp.com/search?{urllib.parse.urlencode(params)}"
+
+
 def lookup_google_place(
     place_name: str, place_address: str, api_key: str
 ) -> dict[str, Any]:

@@ -12,7 +12,11 @@ from pathlib import Path
 from typing import Any
 
 from .db import ReviewDatabase
-from .matcher import build_google_maps_search_url, lookup_google_place
+from .matcher import (
+    build_google_maps_search_url,
+    build_yelp_search_url,
+    lookup_google_place,
+)
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -76,9 +80,15 @@ class ReviewHubHandler(BaseHTTPRequestHandler):
         query = urllib.parse.parse_qs(parsed.query)
 
         if path == "/api/health":
+            host_header = self.headers.get("Host", "")
             self._send_json(
                 HTTPStatus.OK,
-                {"ok": True, "service": "goog-yelp-hub", "stats": self.db.get_stats()},
+                {
+                    "ok": True,
+                    "service": "goog-yelp-hub",
+                    "stats": self.db.get_stats(),
+                    "request_host": host_header,
+                },
             )
             return
 
@@ -137,6 +147,14 @@ class ReviewHubHandler(BaseHTTPRequestHandler):
                 )
                 review = (
                     self.db.update_review(review["id"], {"google_maps_url": search_url})
+                    or review
+                )
+            if not review.get("yelp_url"):
+                yelp_search_url = build_yelp_search_url(
+                    review["place_name"], review["place_address"]
+                )
+                review = (
+                    self.db.update_review(review["id"], {"yelp_url": yelp_search_url})
                     or review
                 )
             code = HTTPStatus.CREATED if created else HTTPStatus.OK

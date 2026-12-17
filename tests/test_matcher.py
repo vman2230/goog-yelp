@@ -2,6 +2,7 @@ import unittest
 
 from server.matcher import (
     build_google_maps_search_url,
+    build_yelp_search_url,
     normalize_text,
     score_place_match,
 )
@@ -37,6 +38,12 @@ class TestMatcher(unittest.TestCase):
         url = build_google_maps_search_url("Tartine Bakery", "600 Guerrero St")
         self.assertIn("https://www.google.com/maps/search/?", url)
         self.assertIn("Tartine+Bakery", url)
+
+    def test_build_yelp_search_url(self) -> None:
+        url = build_yelp_search_url("Tartine Bakery", "San Francisco, CA")
+        self.assertIn("https://www.yelp.com/search?", url)
+        self.assertIn("find_desc=Tartine+Bakery", url)
+        self.assertIn("find_loc=San+Francisco", url)
 
 
 if __name__ == "__main__":

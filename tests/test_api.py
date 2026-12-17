@@ -59,6 +59,7 @@ class TestHubApi(unittest.TestCase):
         self.assertEqual(status, 201)
         review_id = created["review"]["id"]
         self.assertIn("google.com/maps/search", created["review"]["google_maps_url"])
+        self.assertIn("yelp.com/search", created["review"]["yelp_url"])
 
         status, listing = self._request("GET", "/api/reviews?status=pending")
         self.assertEqual(status, 200)

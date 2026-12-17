@@ -44,6 +44,16 @@ Then open [http://127.0.0.1:8765](http://127.0.0.1:8765) in Chrome.
 - Click **+ Draft Review** to compose once, or capture reviews from Yelp and manage your queue in one place.
 - **Optional Google Places API (New) Key**: In **Settings**, you can add a Google Places API key so **Find Google Match** resolves exact `place_id` and `writeAReviewUri` links before opening Google Maps. Without an API key, the tool automatically falls back to Google Maps search + in-page name/address confidence matching.
 
+### 3. Use in Google Chrome on iPhone
+Chrome on iOS does not support browser extensions, so run the Local Review Hub with LAN access enabled and open it directly in Chrome on your iPhone (same Wi‑Fi or Tailscale):
+
+```bash
+./start.sh --lan
+```
+
+1. Open the printed `http://<your-mac-ip>:8765` URL in **Google Chrome on iPhone**.
+2. Draft a review once (or queue reviews from Mac), then tap **Copy & Open Yelp** and **Copy & Open Google Maps** — your review text is copied automatically (even over `http://` LAN) and the place opens right in Yelp or Google Maps.
+
 ---
 
 ## Running Tests

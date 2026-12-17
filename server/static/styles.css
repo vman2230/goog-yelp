@@ -443,3 +443,50 @@ input, select, textarea {
 .hidden {
   display: none;
 }
+
+.mobile-guide {
+  font-size: 13px;
+  color: #dce1ea;
+}
+
+.mobile-guide ol {
+  padding-left: 18px;
+}
+
+.mobile-guide li {
+  margin-bottom: 8px;
+}
+
+.mobile-guide pre {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  overflow-x: auto;
+  margin: 6px 0;
+}
+
+.mobile-tip {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+@media (max-width: 640px) {
+  .topbar {
+    padding: 14px 16px;
+  }
+
+  .topbar-actions {
+    width: 100%;
+  }
+
+  .search-wrap,
+  .search-wrap input {
+    width: 100%;
+  }
+
+  .review-actions .btn {
+    flex: 1 1 auto;
+    text-align: center;
+  }
+}
