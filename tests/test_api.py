@@ -45,6 +45,13 @@ class TestHubApi(unittest.TestCase):
             self.assertEqual(page.status, 200)
             self.assertIn("Goog-Yelp Review Hub", page.read().decode("utf-8"))
 
+        with urllib.request.urlopen(
+            f"http://127.0.0.1:{self.port}/api/qr.svg?url=http%3A%2F%2F192.168.0.167%3A8765",
+            timeout=5,
+        ) as qr_resp:
+            self.assertEqual(qr_resp.status, 200)
+            self.assertIn("<svg", qr_resp.read().decode("utf-8"))
+
         status, created = self._request(
             "POST",
             "/api/reviews",

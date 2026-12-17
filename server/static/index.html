@@ -28,7 +28,7 @@
         Extension: Checking…
       </span>
       <button id="btn-new-review" class="btn btn-primary">+ Draft Review</button>
-      <button id="btn-mobile-guide" class="btn btn-ghost">iPhone Setup</button>
+      <button id="btn-mobile-guide" class="btn btn-ghost">iPhone QR</button>
       <button id="btn-settings" class="btn btn-ghost">Settings</button>
       <button id="btn-export" class="btn btn-ghost">Export JSON</button>
     </div>
@@ -171,25 +171,33 @@
     </form>
   </dialog>
 
-  <!-- iPhone Chrome Setup Modal -->
+  <!-- iPhone QR & Setup Modal -->
   <dialog id="mobile-modal" class="modal">
     <div class="modal-header">
-      <h2>Use in Chrome on iPhone</h2>
+      <h2>Scan with iPhone Camera</h2>
       <button type="button" class="icon-btn" data-close="mobile-modal">✕</button>
     </div>
     <div class="mobile-guide">
-      <p>Chrome on iOS does not support browser extensions, so use this web hub directly in Chrome on your iPhone:</p>
+      <div class="qr-card">
+        <div class="qr-frame">
+          <img id="qr-image" src="/api/qr.svg" alt="QR code to open Goog-Yelp on iPhone" />
+        </div>
+        <div class="qr-url-row">
+          <input id="qr-url-input" type="url" aria-label="Mobile Hub URL" />
+          <button id="btn-qr-refresh" type="button" class="btn">Update QR</button>
+          <button id="btn-qr-copy" type="button" class="btn btn-ghost">Copy URL</button>
+        </div>
+      </div>
       <ol>
-        <li>Start the server on your Mac with LAN access enabled:
-          <pre><code>./start.sh --lan</code></pre>
-        </li>
-        <li>Open the printed <code>http://&lt;your-mac-ip&gt;:8765</code> URL in <strong>Google Chrome on your iPhone</strong> (while on the same Wi‑Fi, or over Tailscale).</li>
-        <li>Draft your review once here (or queue reviews from Mac), then tap <strong>Copy &amp; Open Yelp</strong> and <strong>Copy &amp; Open Google Maps</strong> — your text is copied automatically so you just tap stars &amp; paste.</li>
+        <li>Make sure your iPhone is on the <strong>same Wi‑Fi</strong> and the server is started with <code>./start.sh --lan</code>.</li>
+        <li>Open your <strong>iPhone Camera</strong> and point it at the QR code above, then tap the link banner.</li>
+        <li>Bookmark it in <strong>Google Chrome on iPhone</strong> — tap <strong>Copy &amp; Open Yelp</strong> or <strong>Copy &amp; Open Google Maps</strong> on any review card.</li>
       </ol>
-      <p class="mobile-tip">Tip: Add your Google Places API key in <strong>Settings</strong> so <strong>Find Google Match</strong> generates direct <code>writeAReviewUri</code> links for Google Maps on iPhone.</p>
+      <p class="mobile-tip">Tip: Add your Google Places API key in <strong>Settings</strong> so <strong>Find Google Match</strong> creates direct <code>writeAReviewUri</code> links for Google Maps on iPhone.</p>
     </div>
     <div class="modal-footer">
-      <button type="button" class="btn btn-primary" data-close="mobile-modal">Got it</button>
+      <a id="btn-qr-download" class="btn btn-ghost" href="/api/qr.png" download="goog-yelp-qr.png">Download PNG</a>
+      <button type="button" class="btn btn-primary" data-close="mobile-modal">Done</button>
     </div>
   </dialog>
 

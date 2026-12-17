@@ -1,6 +1,7 @@
 const state = {
   reviews: [],
   settings: {},
+  lanUrl: "",
   activeFilter: "all",
   searchQuery: "",
   extensionConnected: false,
@@ -235,9 +236,29 @@ async function loadReviews() {
 }
 
 async function loadSettings() {
-  const data = await api("/api/settings");
-  state.settings = data.settings;
+  const [settingsData, healthData] = await Promise.all([
+    api("/api/settings"),
+    api("/api/health").catch(() => null),
+  ]);
+  state.settings = settingsData.settings;
   els.globalMode.value = state.settings.submission_mode || "prefill";
+  if (healthData?.lan_url) {
+    state.lanUrl = healthData.lan_url;
+  }
+}
+
+function updateQrModal(urlOverride) {
+  const urlInput = document.getElementById("qr-url-input");
+  const qrImg = document.getElementById("qr-image");
+  const qrDownload = document.getElementById("btn-qr-download");
+  const targetUrl =
+    (urlOverride ?? urlInput.value.trim()) ||
+    state.lanUrl ||
+    window.location.origin;
+  urlInput.value = targetUrl;
+  const encoded = encodeURIComponent(targetUrl);
+  qrImg.src = `/api/qr.svg?url=${encoded}`;
+  qrDownload.href = `/api/qr.png?url=${encoded}`;
 }
 
 function openReviewModal(review = null) {
@@ -362,7 +383,17 @@ els.globalMode.addEventListener("change", async (e) => {
 
 document.getElementById("btn-new-review").addEventListener("click", () => openReviewModal());
 document.getElementById("btn-mobile-guide").addEventListener("click", () => {
+  updateQrModal(state.lanUrl || window.location.origin);
   document.getElementById("mobile-modal").showModal();
+});
+document.getElementById("btn-qr-refresh").addEventListener("click", () => {
+  updateQrModal();
+  showToast("QR code updated.");
+});
+document.getElementById("btn-qr-copy").addEventListener("click", () => {
+  const val = document.getElementById("qr-url-input").value.trim();
+  const ok = copyToClipboard(val);
+  showToast(ok ? `Copied ${val}` : "Select the URL input to copy.");
 });
 document.getElementById("btn-settings").addEventListener("click", () => openSettingsModal());
 document.getElementById("btn-export").addEventListener("click", async () => {

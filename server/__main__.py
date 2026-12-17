@@ -3,31 +3,10 @@
 from __future__ import annotations
 
 import argparse
-import socket
 from pathlib import Path
 
 from .app import create_server
-
-
-def detect_lan_ip() -> str | None:
-    """Best-effort detection of the Mac's LAN IPv4 address."""
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        sock.connect(("8.8.8.8", 80))
-        ip = sock.getsockname()[0]
-        if ip and not ip.startswith("127."):
-            return ip
-    except OSError:
-        pass
-    finally:
-        sock.close()
-    try:
-        ip = socket.gethostbyname(socket.gethostname())
-        if ip and not ip.startswith("127."):
-            return ip
-    except OSError:
-        pass
-    return None
+from .qrcode import detect_lan_ip
 
 
 def main() -> None:

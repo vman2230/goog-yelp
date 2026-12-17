@@ -51,8 +51,9 @@ Chrome on iOS does not support browser extensions, so run the Local Review Hub w
 ./start.sh --lan
 ```
 
-1. Open the printed `http://<your-mac-ip>:8765` URL in **Google Chrome on iPhone**.
-2. Draft a review once (or queue reviews from Mac), then tap **Copy & Open Yelp** and **Copy & Open Google Maps** — your review text is copied automatically (even over `http://` LAN) and the place opens right in Yelp or Google Maps.
+1. Click **iPhone QR** in the top bar on your Mac (or open the printed `http://<your-mac-ip>:8765` URL) and scan the QR code with your **iPhone Camera**.
+2. Open the link in **Google Chrome on iPhone** and bookmark it.
+3. Draft a review once (or queue reviews from Mac), then tap **Copy & Open Yelp** and **Copy & Open Google Maps** — your review text is copied automatically (even over `http://` LAN) and the place opens right in Yelp or Google Maps.
 
 ---
 

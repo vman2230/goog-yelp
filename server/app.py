@@ -17,6 +17,7 @@ from .matcher import (
     build_yelp_search_url,
     lookup_google_place,
 )
+from .qrcode import detect_lan_ip, qr_png, qr_svg
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -81,6 +82,9 @@ class ReviewHubHandler(BaseHTTPRequestHandler):
 
         if path == "/api/health":
             host_header = self.headers.get("Host", "")
+            port = self.server.server_address[1]
+            lan_ip = detect_lan_ip()
+            lan_url = f"http://{lan_ip}:{port}" if lan_ip else ""
             self._send_json(
                 HTTPStatus.OK,
                 {
@@ -88,8 +92,34 @@ class ReviewHubHandler(BaseHTTPRequestHandler):
                     "service": "goog-yelp-hub",
                     "stats": self.db.get_stats(),
                     "request_host": host_header,
+                    "lan_ip": lan_ip or "",
+                    "lan_url": lan_url,
                 },
             )
+            return
+
+        if path in ("/api/qr.svg", "/api/qr.png"):
+            port = self.server.server_address[1]
+            lan_ip = detect_lan_ip()
+            default_url = f"http://{lan_ip}:{port}" if lan_ip else f"http://127.0.0.1:{port}"
+            target_url = ((query.get("url") or [default_url])[0]).strip() or default_url
+            try:
+                if path.endswith(".svg"):
+                    body = qr_svg(target_url).encode("utf-8")
+                    ctype = "image/svg+xml; charset=utf-8"
+                else:
+                    body = qr_png(target_url)
+                    ctype = "image/png"
+            except ValueError as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+            self.send_response(HTTPStatus.OK)
+            self._send_cors_headers()
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
             return
 
         if path == "/api/reviews":
