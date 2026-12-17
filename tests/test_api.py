@@ -61,15 +61,21 @@ class TestHubApi(unittest.TestCase):
         self.assertIn("google.com/maps/search", created["review"]["google_maps_url"])
         self.assertIn("yelp.com/search", created["review"]["yelp_url"])
 
-        status, listing = self._request("GET", "/api/reviews?status=pending")
+        status, listing = self._request("GET", "/api/reviews?platform=needs_google")
         self.assertEqual(status, 200)
         self.assertEqual(len(listing["reviews"]), 1)
 
         status, patched = self._request(
-            "PATCH", f"/api/reviews/{review_id}", {"status": "posted"}
+            "PATCH",
+            f"/api/reviews/{review_id}",
+            {"yelp_status": "posted", "google_status": "posted"},
         )
         self.assertEqual(status, 200)
         self.assertEqual(patched["review"]["status"], "posted")
+
+        status, synced_list = self._request("GET", "/api/reviews?platform=synced_both")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(synced_list["reviews"]), 1)
 
         status, deleted = self._request("DELETE", f"/api/reviews/{review_id}")
         self.assertEqual(status, 200)

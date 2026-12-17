@@ -1,7 +1,7 @@
 const state = {
   reviews: [],
   settings: {},
-  activeStatus: "all",
+  activeFilter: "all",
   searchQuery: "",
   extensionConnected: false,
 };
@@ -12,9 +12,9 @@ const els = {
   globalMode: document.getElementById("global-mode-select"),
   extBadge: document.getElementById("extension-badge"),
   statTotal: document.getElementById("stat-total"),
-  statPending: document.getElementById("stat-pending"),
-  statPosted: document.getElementById("stat-posted"),
-  statOther: document.getElementById("stat-other"),
+  statNeedsGoogle: document.getElementById("stat-needs-google"),
+  statNeedsYelp: document.getElementById("stat-needs-yelp"),
+  statSyncedBoth: document.getElementById("stat-synced-both"),
   reviewModal: document.getElementById("review-modal"),
   reviewForm: document.getElementById("review-form"),
   settingsModal: document.getElementById("settings-modal"),
@@ -73,7 +73,6 @@ function copyToClipboardSyncFallback(text) {
 }
 
 function copyToClipboard(text) {
-  // Always run synchronous copy first so user-gesture context stays intact on iOS Chrome/Safari.
   const syncOk = copyToClipboardSyncFallback(text);
   if (navigator.clipboard && window.isSecureContext) {
     navigator.clipboard.writeText(text).catch(() => {});
@@ -107,19 +106,38 @@ function buildGoogleMapsUrl(review) {
   );
 }
 
+function formatPlatformStatus(status) {
+  const labels = {
+    pending: "Pending",
+    posted: "Posted",
+    needs_update: "Update needed",
+    in_progress: "In progress",
+    skipped: "Skipped",
+    failed: "Failed",
+    none: "Not set",
+  };
+  return labels[status] || status || "Pending";
+}
+
+function platformActionLabel(platformName, platformStatus) {
+  if (platformStatus === "needs_update") return `Update on ${platformName}`;
+  if (platformStatus === "posted") return `Re-open ${platformName}`;
+  return `Add to ${platformName}`;
+}
+
 function updateStats(stats) {
   els.statTotal.textContent = stats.total || 0;
-  els.statPending.textContent = stats.pending || 0;
-  els.statPosted.textContent = stats.posted || 0;
-  els.statOther.textContent = (stats.skipped || 0) + (stats.failed || 0);
+  els.statNeedsGoogle.textContent = stats.needs_google || 0;
+  els.statNeedsYelp.textContent = stats.needs_yelp || 0;
+  els.statSyncedBoth.textContent = stats.synced_both || 0;
 }
 
 function renderReviews() {
   if (!state.reviews.length) {
     els.reviewsList.innerHTML = `
       <div class="empty-state">
-        <p><strong>No reviews here yet.</strong></p>
-        <p>Visit a restaurant or landmark on Yelp with the Chrome extension to capture a review, or click <em>+ Draft Review</em> above.</p>
+        <p><strong>No matching reviews here yet.</strong></p>
+        <p>Capture reviews from Yelp or Google Maps with the Chrome extension, or click <em>+ Draft Review</em> above.</p>
       </div>
     `;
     return;
@@ -127,6 +145,8 @@ function renderReviews() {
 
   els.reviewsList.innerHTML = state.reviews
     .map((r) => {
+      const yStatus = r.yelp_status || "pending";
+      const gStatus = r.google_status || "pending";
       const mapsLink = r.google_write_review_url || r.google_maps_url;
       const confBadge =
         r.match_confidence > 0
@@ -136,14 +156,17 @@ function renderReviews() {
         ? `<span class="badge badge-category">${escapeHtml(r.category)}</span>`
         : "";
       const yelpLink = r.yelp_url
-        ? `<a href="${escapeHtml(r.yelp_url)}" target="_blank" rel="noopener">View on Yelp ↗</a>`
+        ? `<a href="${escapeHtml(r.yelp_url)}" target="_blank" rel="noopener">Yelp ↗</a>`
         : "";
       const googleLink = mapsLink
-        ? `<a href="${escapeHtml(mapsLink)}" target="_blank" rel="noopener">Google Maps Link ↗</a>`
+        ? `<a href="${escapeHtml(mapsLink)}" target="_blank" rel="noopener">Google Maps ↗</a>`
         : "";
       const errorLine = r.last_error
         ? `<div class="review-meta" style="color:#fca5a5;">Last note: ${escapeHtml(r.last_error)}</div>`
         : "";
+
+      const googleBtnLabel = platformActionLabel("Google Maps", gStatus);
+      const yelpBtnLabel = platformActionLabel("Yelp", yStatus);
 
       return `
         <article class="review-card" data-id="${escapeHtml(r.id)}">
@@ -157,7 +180,8 @@ function renderReviews() {
               <p class="place-address">${escapeHtml(r.place_address || "Address not specified")}</p>
             </div>
             <div class="badges">
-              <span class="badge badge-${escapeHtml(r.status)}">${escapeHtml(r.status.replace("_", " "))}</span>
+              <span class="badge badge-${escapeHtml(yStatus)}">Yelp: ${escapeHtml(formatPlatformStatus(yStatus))}</span>
+              <span class="badge badge-${escapeHtml(gStatus)}">Maps: ${escapeHtml(formatPlatformStatus(gStatus))}</span>
             </div>
           </div>
 
@@ -168,6 +192,7 @@ function renderReviews() {
           <div class="review-meta">
             <span>Updated ${escapeHtml((r.updated_at || "").slice(0, 10))}</span>
             ${r.yelp_date ? `<span>Yelp date: ${escapeHtml(r.yelp_date)}</span>` : ""}
+            ${r.google_date ? `<span>Maps date: ${escapeHtml(r.google_date)}</span>` : ""}
             ${yelpLink}
             ${googleLink}
           </div>
@@ -175,16 +200,19 @@ function renderReviews() {
           <div class="review-actions">
             ${
               state.extensionConnected
-                ? `<button class="btn btn-primary" data-action="crosspost" data-mode="prefill">Cross-Post (Pre-fill)</button>
-                   <button class="btn" data-action="crosspost" data-mode="auto">Cross-Post (Auto-Submit)</button>`
-                : `<button class="btn btn-primary" data-action="crosspost" data-mode="prefill">Copy &amp; Open Google Maps</button>`
+                ? `<button class="btn btn-primary" data-action="crosspost" data-target="google" data-mode="prefill">${escapeHtml(googleBtnLabel)} (Pre-fill)</button>
+                   <button class="btn" data-action="crosspost" data-target="google" data-mode="auto">${escapeHtml(googleBtnLabel)} (Auto)</button>
+                   <button class="btn btn-yelp" data-action="crosspost" data-target="yelp" data-mode="prefill">${escapeHtml(yelpBtnLabel)} (Pre-fill)</button>
+                   <button class="btn" data-action="crosspost" data-target="yelp" data-mode="auto">${escapeHtml(yelpBtnLabel)} (Auto)</button>`
+                : `<button class="btn btn-primary" data-action="crosspost" data-target="google" data-mode="prefill">Copy &amp; ${escapeHtml(googleBtnLabel)}</button>
+                   <button class="btn btn-yelp" data-action="crosspost" data-target="yelp" data-mode="prefill">Copy &amp; ${escapeHtml(yelpBtnLabel)}</button>`
             }
-            <button class="btn" data-action="open-yelp">Copy &amp; Open Yelp</button>
             <button class="btn btn-ghost" data-action="copy-text">Copy Text</button>
             <button class="btn btn-ghost" data-action="resolve">Find Google Match</button>
-            ${r.status !== "posted" ? `<button class="btn btn-success" data-action="mark-posted">Mark Posted</button>` : ""}
-            <button class="btn btn-ghost" data-action="edit">Edit</button>
-            ${r.status === "pending" ? `<button class="btn btn-ghost" data-action="skip">Skip</button>` : ""}
+            ${yStatus !== "posted" ? `<button class="btn btn-success" data-action="mark-yelp-posted">Mark Yelp Posted</button>` : ""}
+            ${gStatus !== "posted" ? `<button class="btn btn-success" data-action="mark-google-posted">Mark Maps Posted</button>` : ""}
+            <button class="btn btn-ghost" data-action="edit">Edit / Update</button>
+            ${r.status !== "skipped" ? `<button class="btn btn-ghost" data-action="skip">Skip</button>` : ""}
             <button class="btn btn-ghost btn-danger" data-action="delete">Delete</button>
           </div>
         </article>
@@ -194,10 +222,12 @@ function renderReviews() {
 }
 
 async function loadReviews() {
-  const params = new URLSearchParams({
-    status: state.activeStatus,
-    q: state.searchQuery,
-  });
+  const params = new URLSearchParams({ q: state.searchQuery });
+  if (["needs_google", "needs_yelp", "synced_both"].includes(state.activeFilter)) {
+    params.set("platform", state.activeFilter);
+  } else {
+    params.set("status", state.activeFilter);
+  }
   const data = await api(`/api/reviews?${params.toString()}`);
   state.reviews = data.reviews;
   updateStats(data.stats);
@@ -212,14 +242,20 @@ async function loadSettings() {
 
 function openReviewModal(review = null) {
   document.getElementById("review-modal-title").textContent = review
-    ? "Edit Review"
+    ? "Edit / Update Review (syncs updates to both platforms)"
     : "Draft Review";
   document.getElementById("form-review-id").value = review ? review.id : "";
   document.getElementById("form-place-name").value = review ? review.place_name : "";
   document.getElementById("form-place-address").value = review ? review.place_address : "";
   document.getElementById("form-category").value = review ? review.category : "";
   document.getElementById("form-rating").value = review ? String(review.rating) : "5";
+  document.getElementById("form-source-platform").value = review
+    ? review.source_platform || "hub"
+    : "hub";
   document.getElementById("form-yelp-url").value = review ? review.yelp_url : "";
+  document.getElementById("form-google-url").value = review
+    ? review.google_maps_url || ""
+    : "";
   document.getElementById("form-review-text").value = review ? review.review_text : "";
   els.reviewModal.showModal();
 }
@@ -243,40 +279,44 @@ function dispatchToExtension(type, payload) {
   window.postMessage({ source: "goog-yelp-hub", type, payload }, "*");
 }
 
-async function triggerCrossPost(review, modeOverride) {
+async function triggerCrossPost(review, targetPlatform, modeOverride) {
+  const target = targetPlatform || "google";
   const mode = modeOverride || state.settings.submission_mode || "prefill";
   const textToPost = buildReviewTextWithFooter(review);
+  const statusField = target === "yelp" ? "yelp_status" : "google_status";
 
   if (state.extensionConnected) {
     await api(`/api/reviews/${review.id}`, {
       method: "PATCH",
-      body: JSON.stringify({ status: "in_progress", last_error: "" }),
+      body: JSON.stringify({ [statusField]: "in_progress", last_error: "" }),
     });
     dispatchToExtension("START_CROSSPOST", {
       review: { ...review, review_text: textToPost },
+      target,
       mode,
       threshold: state.settings.auto_submit_threshold ?? 0.85,
     });
-    showToast(`Sent "${review.place_name}" to Chrome Extension (${mode} mode).`);
+    const destLabel = target === "yelp" ? "Yelp" : "Google Maps";
+    showToast(`Sent "${review.place_name}" to Chrome Extension for ${destLabel} (${mode} mode).`);
   } else {
-    // Run copy + window.open synchronously inside the tap gesture so iOS Chrome never blocks them.
     const copied = copyToClipboard(textToPost);
-    const targetUrl = buildGoogleMapsUrl(review);
+    const targetUrl =
+      target === "yelp" ? buildYelpUrl(review) : buildGoogleMapsUrl(review);
     window.open(targetUrl, "_blank", "noopener");
     await api(`/api/reviews/${review.id}`, {
       method: "PATCH",
-      body: JSON.stringify({ status: "in_progress", last_error: "" }),
+      body: JSON.stringify({ [statusField]: "in_progress", last_error: "" }),
     });
+    const destLabel = target === "yelp" ? "Yelp" : "Google Maps";
     showToast(
       copied
-        ? "Copied review text! Opening Google Maps — tap stars & paste."
-        : "Opening Google Maps (use Copy Text if clipboard prompt blocked)."
+        ? `Copied review text! Opening ${destLabel} — tap stars & paste.`
+        : `Opening ${destLabel} (use Copy Text if clipboard prompt blocked).`
     );
   }
   await loadReviews();
 }
 
-// Listen for Chrome Extension bridge messages
 window.addEventListener("message", (event) => {
   if (event.source !== window || !event.data) return;
   if (event.data.source !== "goog-yelp-extension") return;
@@ -292,12 +332,11 @@ window.addEventListener("message", (event) => {
   }
 });
 
-// Event bindings
 document.querySelectorAll(".tab").forEach((tab) => {
   tab.addEventListener("click", () => {
     document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
     tab.classList.add("active");
-    state.activeStatus = tab.dataset.status;
+    state.activeFilter = tab.dataset.filter;
     loadReviews();
   });
 });
@@ -346,19 +385,24 @@ document.querySelectorAll("[data-close]").forEach((btn) => {
 els.reviewForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   const id = document.getElementById("form-review-id").value;
+  const sourcePlatform = document.getElementById("form-source-platform").value;
   const payload = {
     place_name: document.getElementById("form-place-name").value.trim(),
     place_address: document.getElementById("form-place-address").value.trim(),
     category: document.getElementById("form-category").value.trim(),
     rating: Number(document.getElementById("form-rating").value),
+    source_platform: sourcePlatform,
     yelp_url: document.getElementById("form-yelp-url").value.trim(),
+    google_maps_url: document.getElementById("form-google-url").value.trim(),
     review_text: document.getElementById("form-review-text").value.trim(),
   };
 
   if (id) {
     await api(`/api/reviews/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
-    showToast("Review updated.");
+    showToast("Review updated (any already-posted platform flagged for update).");
   } else {
+    if (sourcePlatform === "yelp") payload.yelp_posted = true;
+    if (sourcePlatform === "google") payload.google_posted = true;
     await api("/api/reviews", { method: "POST", body: JSON.stringify(payload) });
     showToast("Review added to queue.");
   }
@@ -394,11 +438,7 @@ els.reviewsList.addEventListener("click", async (e) => {
   const action = btn.dataset.action;
   try {
     if (action === "crosspost") {
-      await triggerCrossPost(review, btn.dataset.mode);
-    } else if (action === "open-yelp") {
-      const copied = copyToClipboard(buildReviewTextWithFooter(review));
-      window.open(buildYelpUrl(review), "_blank", "noopener");
-      showToast(copied ? "Copied review text! Opening Yelp…" : "Opening Yelp…");
+      await triggerCrossPost(review, btn.dataset.target, btn.dataset.mode);
     } else if (action === "copy-text") {
       const copied = copyToClipboard(buildReviewTextWithFooter(review));
       showToast(copied ? "Review text copied!" : "Unable to copy automatically — use Edit to select.");
@@ -414,19 +454,30 @@ els.reviewsList.addEventListener("click", async (e) => {
         showToast(`Places lookup: ${res.lookup?.reason || "no match"}`);
       }
       await loadReviews();
-    } else if (action === "mark-posted") {
+    } else if (action === "mark-yelp-posted") {
       await api(`/api/reviews/${id}`, {
         method: "PATCH",
-        body: JSON.stringify({ status: "posted", last_error: "" }),
+        body: JSON.stringify({ yelp_status: "posted", last_error: "" }),
       });
-      showToast("Marked as posted.");
+      showToast("Marked Yelp as posted.");
+      await loadReviews();
+    } else if (action === "mark-google-posted") {
+      await api(`/api/reviews/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ google_status: "posted", last_error: "" }),
+      });
+      showToast("Marked Google Maps as posted.");
       await loadReviews();
     } else if (action === "edit") {
       openReviewModal(review);
     } else if (action === "skip") {
       await api(`/api/reviews/${id}`, {
         method: "PATCH",
-        body: JSON.stringify({ status: "skipped" }),
+        body: JSON.stringify({
+          yelp_status: "skipped",
+          google_status: "skipped",
+          status: "skipped",
+        }),
       });
       showToast("Review skipped.");
       await loadReviews();

@@ -18,6 +18,7 @@ window.addEventListener("message", (event) => {
       {
         type: "START_CROSSPOST",
         review: payload.review,
+        target: payload.target || "google",
         mode: payload.mode,
         threshold: payload.threshold,
       },

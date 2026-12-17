@@ -1,11 +1,11 @@
-# Goog-Yelp — Yelp to Google Maps Review Cross-Poster
+# Goog-Yelp — Bi-Directional Yelp ⇄ Google Maps Review Cross-Poster
 
-Cross-post your restaurant and landmark reviews from Yelp to Google Maps without re-typing or copy-pasting every time.
+Bi-directionally **add and update** restaurant and landmark reviews between **Yelp** and **Google Maps** without re-typing or losing track of edits.
 
 Because neither Yelp nor Google Maps offers a public API endpoint for third-party apps to publish consumer reviews, this project gives you **both** workflows out of the box:
 
-1. **Chrome Extension (Standalone)**: Works directly inside your logged-in Chrome browser. Captures place name, address, star rating, and review text on Yelp, opens the matching place on Google Maps, and fills out the review form.
-2. **Local Web App + Chrome Extension Sync**: A zero-dependency Python server and web dashboard (`http://127.0.0.1:8765`) backed by SQLite so you can track pending vs. posted reviews, edit drafts, manage a backlog from your Yelp profile, and optionally resolve exact Google Maps `writeAReviewUri` deep links via the Google Places API (New).
+1. **Chrome Extension (Standalone or Synced)**: Works directly inside your logged-in Chrome browser on both **Yelp** and **Google Maps** — captures new or edited reviews from either site, opens the matching place on the other site (clicking **Write a review** or **Edit your review** / **Update review**), and fills out stars + text.
+2. **Local Web App + Chrome Extension Sync**: A zero-dependency Python server and web dashboard (`http://127.0.0.1:8765`) backed by SQLite that tracks per-platform sync state (`Yelp` & `Maps` independently), automatically flags the peer platform as **Update needed** whenever you edit a review, works in **Google Chrome on iPhone** over LAN (`--lan`), and optionally resolves exact Google Maps `writeAReviewUri` deep links via the Google Places API (New).
 
 Both **Pre-fill (Safe)** mode (pauses for your final **Post** click) and **Auto-Submit** mode (auto-clicks **Post** only when place match confidence meets your threshold and no verification prompt appears) are supported.
 

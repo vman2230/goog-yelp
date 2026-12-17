@@ -27,24 +27,71 @@ async function saveReviews(reviews) {
   await chrome.storage.local.set({ reviews });
 }
 
+function findLocalReviewIndex(reviews, payload, dedupeKey) {
+  const byIdOrKey = reviews.findIndex(
+    (r) => (payload.id && r.id === payload.id) || r.dedupe_key === dedupeKey
+  );
+  if (byIdOrKey >= 0) return byIdOrKey;
+
+  const normName = GoogYelpShared.normalizeText(payload.place_name);
+  const normAddr = GoogYelpShared.normalizeText(payload.place_address);
+  if (!normName) return -1;
+  return reviews.findIndex((r) => {
+    if (GoogYelpShared.normalizeText(r.place_name) !== normName) return false;
+    const candAddr = GoogYelpShared.normalizeText(r.place_address);
+    return !normAddr || !candAddr || normAddr === candAddr;
+  });
+}
+
 async function upsertLocalReview(payload) {
   const store = await getStore();
   const dedupeKey = GoogYelpShared.computeDedupeKey(payload);
   const now = new Date().toISOString();
-  const idx = store.reviews.findIndex(
-    (r) => (payload.id && r.id === payload.id) || r.dedupe_key === dedupeKey
-  );
+  const idx = findLocalReviewIndex(store.reviews, payload, dedupeKey);
+  const source = payload.source_platform || "yelp";
+  const sig = GoogYelpShared.computeContentSignature(payload.rating, payload.review_text);
 
   let record;
   if (idx >= 0) {
+    const prev = store.reviews[idx];
+    let yelpStatus = payload.yelp_status || prev.yelp_status || "pending";
+    let googleStatus = payload.google_status || prev.google_status || "pending";
+    let yelpSig = prev.yelp_synced_sig || "";
+    let googleSig = prev.google_synced_sig || "";
+
+    if (source === "yelp" && payload.yelp_posted !== false) {
+      yelpStatus = payload.yelp_status || "posted";
+      yelpSig = sig;
+      if (googleStatus === "posted" && googleSig && googleSig !== sig) {
+        googleStatus = "needs_update";
+      }
+    } else if (source === "google" && payload.google_posted !== false) {
+      googleStatus = payload.google_status || "posted";
+      googleSig = sig;
+      if (yelpStatus === "posted" && yelpSig && yelpSig !== sig) {
+        yelpStatus = "needs_update";
+      }
+    }
+
     record = {
-      ...store.reviews[idx],
+      ...prev,
       ...payload,
-      dedupe_key: dedupeKey,
+      dedupe_key: prev.dedupe_key || dedupeKey,
+      yelp_status: yelpStatus,
+      google_status: googleStatus,
+      yelp_synced_sig: yelpSig,
+      google_synced_sig: googleSig,
       updated_at: now,
     };
     store.reviews[idx] = record;
   } else {
+    const yelpStatus =
+      payload.yelp_status ||
+      (source === "yelp" && payload.yelp_posted ? "posted" : "pending");
+    const googleStatus =
+      payload.google_status ||
+      (source === "google" && payload.google_posted !== false ? "posted" : "pending");
+
     record = {
       id: payload.id || crypto.randomUUID(),
       dedupe_key: dedupeKey,
@@ -53,9 +100,14 @@ async function upsertLocalReview(payload) {
       category: payload.category || "",
       rating: Number(payload.rating) || 5,
       review_text: payload.review_text || "",
-      yelp_url: payload.yelp_url || "",
+      source_platform: source,
+      yelp_url:
+        payload.yelp_url ||
+        GoogYelpShared.buildYelpSearchUrl(payload.place_name, payload.place_address),
       yelp_review_id: payload.yelp_review_id || "",
       yelp_date: payload.yelp_date || "",
+      yelp_status: yelpStatus,
+      yelp_synced_sig: yelpStatus === "posted" ? sig : "",
       google_maps_url:
         payload.google_maps_url ||
         GoogYelpShared.buildGoogleMapsSearchUrl(
@@ -63,6 +115,9 @@ async function upsertLocalReview(payload) {
           payload.place_address
         ),
       google_write_review_url: payload.google_write_review_url || "",
+      google_date: payload.google_date || "",
+      google_status: googleStatus,
+      google_synced_sig: googleStatus === "posted" ? sig : "",
       match_confidence: Number(payload.match_confidence || 0),
       status: payload.status || "pending",
       last_error: payload.last_error || "",
@@ -112,11 +167,16 @@ async function updateStatusBoth(reviewId, updates) {
   const store = await getStore();
   const idx = store.reviews.findIndex((r) => r.id === reviewId);
   if (idx >= 0) {
-    store.reviews[idx] = {
-      ...store.reviews[idx],
+    const prev = store.reviews[idx];
+    const sig = GoogYelpShared.computeContentSignature(prev.rating, prev.review_text);
+    const next = {
+      ...prev,
       ...updates,
       updated_at: new Date().toISOString(),
     };
+    if (updates.yelp_status === "posted") next.yelp_synced_sig = sig;
+    if (updates.google_status === "posted") next.google_synced_sig = sig;
+    store.reviews[idx] = next;
     await saveReviews(store.reviews);
   }
 
@@ -128,19 +188,29 @@ async function updateStatusBoth(reviewId, updates) {
   }
 }
 
-async function launchCrossPost(rawReview, modeOverride, thresholdOverride) {
+async function launchCrossPost(
+  rawReview,
+  modeOverride,
+  thresholdOverride,
+  targetOverride = "google"
+) {
   const store = await getStore();
+  const target = targetOverride === "yelp" ? "yelp" : "google";
   const mode = modeOverride || store.settings.submission_mode || "prefill";
   const threshold = Number(
     thresholdOverride ?? store.settings.auto_submit_threshold ?? 0.85
   );
 
-  let saved = await upsertLocalReview({ ...rawReview, status: "in_progress", last_error: "" });
+  const statusField = target === "yelp" ? "yelp_status" : "google_status";
+  let saved = await upsertLocalReview({
+    ...rawReview,
+    [statusField]: "in_progress",
+    last_error: "",
+  });
   const syncRes = await syncReviewToHub(saved);
   saved = syncRes.review;
 
-  // If hub has a Places API key configured, try resolving exact writeAReviewUri first.
-  if (syncRes.synced && !saved.google_write_review_url) {
+  if (target === "google" && syncRes.synced && !saved.google_write_review_url) {
     const resolved = await hubFetch(`/api/reviews/${encodeURIComponent(saved.id)}/resolve`, {
       method: "POST",
       body: "{}",
@@ -156,23 +226,30 @@ async function launchCrossPost(rawReview, modeOverride, thresholdOverride) {
   }
 
   const targetUrl =
-    saved.google_write_review_url ||
-    saved.google_maps_url ||
-    GoogYelpShared.buildGoogleMapsSearchUrl(saved.place_name, saved.place_address);
+    target === "yelp"
+      ? saved.yelp_url ||
+        GoogYelpShared.buildYelpSearchUrl(saved.place_name, saved.place_address)
+      : saved.google_write_review_url ||
+        saved.google_maps_url ||
+        GoogYelpShared.buildGoogleMapsSearchUrl(saved.place_name, saved.place_address);
 
   const tab = await chrome.tabs.create({ url: targetUrl, active: true });
   const current = await getStore();
   const tabTasks = { ...current.tabTasks };
   tabTasks[String(tab.id)] = {
     review: { ...saved, review_text: textToPost },
+    target,
     mode,
     threshold,
-    directWriteUrl: Boolean(saved.google_write_review_url),
+    directWriteUrl:
+      target === "google"
+        ? Boolean(saved.google_write_review_url)
+        : Boolean(saved.yelp_url && saved.yelp_url.includes("/biz/")),
     createdAt: Date.now(),
     state: "starting",
   };
   await chrome.storage.local.set({ tabTasks });
-  return { ok: true, tabId: tab.id, review: saved, synced: syncRes.synced };
+  return { ok: true, tabId: tab.id, review: saved, synced: syncRes.synced, target };
 }
 
 chrome.tabs.onRemoved.addListener(async (tabId) => {
@@ -221,7 +298,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const result = await launchCrossPost(
         message.review,
         message.mode,
-        message.threshold
+        message.threshold,
+        message.target || "google"
       );
       sendResponse(result);
       return;
@@ -243,14 +321,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const store = await getStore();
       const task = tabId ? store.tabTasks[String(tabId)] : null;
       const reviewId = message.reviewId || task?.review?.id;
+      const target = message.target || task?.target || "google";
 
       if (reviewId) {
-        await updateStatusBoth(reviewId, {
-          status: message.status,
+        const statusField = target === "yelp" ? "yelp_status" : "google_status";
+        const updates = {
+          [statusField]: message.status,
           last_error: message.last_error || "",
           match_confidence:
             message.match_confidence ?? task?.review?.match_confidence ?? 0,
-        });
+        };
+        if (message.yelp_url) updates.yelp_url = message.yelp_url;
+        if (message.google_maps_url) updates.google_maps_url = message.google_maps_url;
+        await updateStatusBoth(reviewId, updates);
       }
 
       if (tabId && task && (message.status === "posted" || message.clearTask)) {
@@ -267,8 +350,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const hubHealth = store.settings.sync_with_hub
         ? await hubFetch("/api/health")
         : null;
+      let reviews = store.reviews;
+      if (hubHealth && hubHealth.ok) {
+        const remote = await hubFetch("/api/reviews?status=all");
+        if (remote && Array.isArray(remote.reviews)) {
+          reviews = remote.reviews;
+        }
+      }
       sendResponse({
-        reviews: store.reviews,
+        reviews,
         settings: store.settings,
         hubOnline: Boolean(hubHealth && hubHealth.ok),
       });

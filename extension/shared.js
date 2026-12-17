@@ -89,19 +89,35 @@
     return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
   }
 
+  function buildYelpSearchUrl(placeName, placeAddress) {
+    const params = new URLSearchParams({ find_desc: (placeName || "").trim() });
+    if (placeAddress && placeAddress.trim()) {
+      params.set("find_loc", placeAddress.trim());
+    }
+    return `https://www.yelp.com/search?${params.toString()}`;
+  }
+
   function computeDedupeKey(review) {
     if (review.yelp_review_id) return `yelp_rid:${String(review.yelp_review_id).trim()}`;
-    if (review.yelp_url) {
+    if (review.google_review_id) return `google_rid:${String(review.google_review_id).trim()}`;
+    if (review.yelp_url && String(review.yelp_url).includes("/biz/")) {
       const clean = String(review.yelp_url).trim().split("?")[0].replace(/\/+$/, "").toLowerCase();
       return `yelp_url:${clean}`;
     }
+    if (review.google_place_id) return `google_pid:${String(review.google_place_id).trim()}`;
     return `place:${normalizeText(review.place_name)}|${normalizeText(review.place_address)}`;
+  }
+
+  function computeContentSignature(rating, reviewText) {
+    return `${Number(rating) || 0}::${String(reviewText || "").replace(/\s+/g, " ").trim()}`;
   }
 
   root.GoogYelpShared = {
     normalizeText,
     scorePlaceMatch,
     buildGoogleMapsSearchUrl,
+    buildYelpSearchUrl,
     computeDedupeKey,
+    computeContentSignature,
   };
 })(typeof globalThis !== "undefined" ? globalThis : self);

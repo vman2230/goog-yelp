@@ -8,7 +8,7 @@
 <body>
   <header class="header">
     <div class="title-row">
-      <span class="logo">Y → G</span>
+      <span class="logo">Y ⇄ G</span>
       <div>
         <h1>Goog-Yelp</h1>
         <p id="hub-status" class="status-line">Checking Local Hub…</p>
@@ -18,7 +18,7 @@
   </header>
 
   <section class="mode-box">
-    <label for="mode-select">Google Maps Mode:</label>
+    <label for="mode-select">Submission Mode:</label>
     <select id="mode-select">
       <option value="prefill">Pre-fill (Safe)</option>
       <option value="auto">Auto-Submit (High Confidence)</option>
@@ -26,7 +26,7 @@
   </section>
 
   <section id="capture-section" class="card">
-    <h2>Current Page / Quick Draft</h2>
+    <h2 id="capture-title">Current Page / Quick Draft</h2>
     <input id="place-name" type="text" placeholder="Place name (e.g., Tartine Bakery)" />
     <input id="place-address" type="text" placeholder="Address / City" />
     <div class="row-2">
@@ -37,12 +37,15 @@
         <option value="2">★★☆☆☆ (2)</option>
         <option value="1">★☆☆☆☆ (1)</option>
       </select>
-      <button id="btn-capture-profile" class="btn btn-ghost hidden">Queue All Profile</button>
+      <button id="btn-capture-profile" class="btn btn-ghost hidden">Queue All</button>
     </div>
     <textarea id="review-text" rows="3" placeholder="Paste or edit your review text…"></textarea>
     <div class="row-2">
-      <button id="btn-save-only" class="btn btn-ghost">Save to Queue</button>
-      <button id="btn-crosspost-now" class="btn btn-primary">Cross-Post → Maps</button>
+      <button id="btn-crosspost-google" class="btn btn-primary">→ Google Maps</button>
+      <button id="btn-crosspost-yelp" class="btn" style="background:#d32323;border-color:#d32323;color:#fff;">→ Yelp</button>
+    </div>
+    <div style="margin-top:6px;">
+      <button id="btn-save-only" class="btn btn-ghost" style="width:100%;">Save / Update in Queue</button>
     </div>
   </section>
 

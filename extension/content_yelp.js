@@ -3,9 +3,29 @@
   window.__googYelpYelpLoaded = true;
 
   let bannerEl = null;
+  let activeTask = null;
+  let cancelAutoSubmit = false;
+  let yelpWriteHandled = false;
+  let yelpNavHandled = false;
 
   function cleanText(el) {
     return el ? el.textContent.replace(/\s+/g, " ").trim() : "";
+  }
+
+  function hasBotOrCaptchaChallenge() {
+    const bodyText = (document.body?.innerText || "").toLowerCase();
+    if (
+      bodyText.includes("unusual traffic") ||
+      bodyText.includes("verify you are human") ||
+      bodyText.includes("i'm not a robot")
+    ) {
+      return true;
+    }
+    return Boolean(
+      document.querySelector(
+        'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="captcha-delivery"]'
+      )
+    );
   }
 
   function parseJsonLdBusiness() {
@@ -47,7 +67,6 @@
   }
 
   function extractRatingFromContainer(root) {
-    // 1. Checked radio input (writeareview page)
     const checkedRadio = root.querySelector(
       'input[type="radio"][name*="rating"]:checked, input[type="radio"]:checked'
     );
@@ -56,7 +75,6 @@
       if (val >= 1 && val <= 5) return val;
     }
 
-    // 2. Aria-label on star rating element ("5 star rating", "4.0 star rating")
     const starEl = root.querySelector(
       '[role="img"][aria-label*="star rating" i], [aria-label*="star rating" i]'
     );
@@ -85,8 +103,8 @@
 
     const bizLink = document.querySelector('a[href*="/biz/"]');
     const yelp_url = bizLink
-      ? new URL(bizLink.getAttribute("href"), location.origin).href
-      : location.href;
+      ? new URL(bizLink.getAttribute("href"), location.origin).href.split("?")[0]
+      : location.href.split("?")[0];
 
     return {
       place_name,
@@ -94,6 +112,7 @@
       category: ld?.category || "",
       rating: rating || 5,
       review_text,
+      source_platform: "yelp",
       yelp_url,
       yelp_date: new Date().toISOString().slice(0, 10),
     };
@@ -105,7 +124,6 @@
     const addressEl = document.querySelector("address, [data-testid='address']");
     const place_address = ld?.place_address || cleanText(addressEl);
 
-    // Look for a highlighted/user's own review block if visible on the page
     let rating = 0;
     let review_text = "";
     const reviewCards = document.querySelectorAll(
@@ -114,7 +132,7 @@
     for (const card of reviewCards) {
       const text = cleanText(card.querySelector("p[lang], span[lang], p"));
       const hasEdit =
-        /edit review|your review/i.test(card.textContent || "") ||
+        /edit review|update review|your review/i.test(card.textContent || "") ||
         Boolean(card.querySelector('a[href*="/writeareview/"]'));
       if (hasEdit && text) {
         review_text = text;
@@ -129,6 +147,8 @@
       category: ld?.category || "",
       rating: rating || 5,
       review_text,
+      source_platform: "yelp",
+      yelp_posted: Boolean(review_text),
       yelp_url: location.href.split("?")[0],
       yelp_date: new Date().toISOString().slice(0, 10),
     };
@@ -154,7 +174,6 @@
       const place_address = cleanText(addrEl);
       const rating = extractRatingFromContainer(card) || 5;
 
-      // Pick longest paragraph inside card as review text
       let review_text = "";
       for (const p of card.querySelectorAll("p, span[lang]")) {
         const txt = cleanText(p);
@@ -178,6 +197,8 @@
           place_address,
           rating,
           review_text,
+          source_platform: "yelp",
+          yelp_posted: true,
           yelp_url,
           yelp_date,
         },
@@ -202,6 +223,7 @@
   }
 
   function showToastBanner(title, bodyHtml, actions = []) {
+    if (!document.body) return;
     if (!bannerEl) {
       bannerEl = document.createElement("div");
       bannerEl.className = "goog-yelp-banner";
@@ -229,6 +251,238 @@
     });
   }
 
+  // --- Incoming Cross-Post / Update flow (Google Maps / Hub -> Yelp) ---
+  function setNativeTextareaValue(textarea, value) {
+    const proto = Object.getOwnPropertyDescriptor(
+      window.HTMLTextAreaElement.prototype,
+      "value"
+    );
+    if (proto && proto.set) {
+      proto.set.call(textarea, value);
+    } else {
+      textarea.value = value;
+    }
+    textarea.focus();
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    textarea.dispatchEvent(new Event("change", { bubbles: true }));
+    textarea.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true }));
+  }
+
+  function selectYelpRating(rating) {
+    const target = String(rating || 5);
+    const radio = document.querySelector(
+      `input[type="radio"][name*="rating"][value="${target}"], input[type="radio"][value="${target}"]`
+    );
+    if (radio) {
+      radio.click();
+      return true;
+    }
+    const label = document.querySelector(
+      `[aria-label*="${target} star" i], [data-rating="${target}"]`
+    );
+    if (label) {
+      label.click();
+      return true;
+    }
+    return false;
+  }
+
+  function findYelpSubmitButton() {
+    const buttons = document.querySelectorAll('button, input[type="submit"]');
+    for (const btn of buttons) {
+      const label = (cleanText(btn) || btn.value || "").toLowerCase();
+      if (
+        label === "post review" ||
+        label === "update review" ||
+        label === "save" ||
+        label === "post"
+      ) {
+        return btn;
+      }
+    }
+    return null;
+  }
+
+  function handleIncomingYelpTask() {
+    if (!activeTask || activeTask.target !== "yelp") return;
+    const path = location.pathname;
+
+    // 1. Write / Edit review page on Yelp
+    if (path.startsWith("/writeareview")) {
+      if (yelpWriteHandled) return;
+      const textarea = document.querySelector("textarea");
+      if (!textarea) return;
+
+      if (hasBotOrCaptchaChallenge()) {
+        yelpWriteHandled = true;
+        showToastBanner(
+          "Paused (Verification)",
+          "Verification prompt detected on Yelp. Complete it manually before posting."
+        );
+        return;
+      }
+
+      yelpWriteHandled = true;
+      const starSelected = selectYelpRating(activeTask.review.rating || 5);
+      setNativeTextareaValue(textarea, activeTask.review.review_text || "");
+
+      setTimeout(() => {
+        const submitBtn = findYelpSubmitButton();
+        if (submitBtn) {
+          submitBtn.classList.add("goog-yelp-highlight-post");
+          submitBtn.addEventListener("click", () => {
+            chrome.runtime.sendMessage({
+              type: "UPDATE_TASK_STATUS",
+              reviewId: activeTask.review.id,
+              target: "yelp",
+              status: "posted",
+              clearTask: true,
+            });
+          });
+        }
+
+        const confidence = Number(activeTask.review.match_confidence || 0);
+        const threshold = Number(activeTask.threshold ?? 0.85);
+        const confident = activeTask.directWriteUrl || confidence >= threshold;
+        const canAuto =
+          activeTask.mode === "auto" &&
+          confident &&
+          starSelected &&
+          submitBtn &&
+          !submitBtn.disabled;
+
+        if (canAuto) {
+          cancelAutoSubmit = false;
+          showToastBanner(
+            "Auto-Submitting to Yelp",
+            `Filling <strong>${activeTask.review.place_name}</strong> (${activeTask.review.rating}★) in 1.5s…`,
+            [
+              {
+                label: "Cancel Auto-Post",
+                onClick: () => {
+                  cancelAutoSubmit = true;
+                  showToastBanner(
+                    "Switched to Safe Mode",
+                    "Auto-submit canceled. Click <strong>Post / Update Review</strong> manually."
+                  );
+                },
+              },
+            ]
+          );
+          setTimeout(() => {
+            if (cancelAutoSubmit || hasBotOrCaptchaChallenge()) return;
+            const freshBtn = findYelpSubmitButton();
+            if (freshBtn && !freshBtn.disabled) {
+              freshBtn.click();
+              chrome.runtime.sendMessage({
+                type: "UPDATE_TASK_STATUS",
+                reviewId: activeTask.review.id,
+                target: "yelp",
+                status: "posted",
+                clearTask: true,
+              });
+            }
+          }, 1500);
+          return;
+        }
+
+        showToastBanner(
+          "Ready on Yelp",
+          `Filled ${activeTask.review.rating}★ and your review text. Verify and click <strong>Post / Update Review</strong>.`,
+          [
+            {
+              label: "Mark Yelp Posted",
+              primary: true,
+              onClick: () => {
+                chrome.runtime.sendMessage({
+                  type: "UPDATE_TASK_STATUS",
+                  reviewId: activeTask.review.id,
+                  target: "yelp",
+                  status: "posted",
+                  clearTask: true,
+                });
+                showToastBanner("Saved", "Marked as posted on Yelp.");
+              },
+            },
+          ]
+        );
+      }, 350);
+      return;
+    }
+
+    // 2. Business page (/biz/...): click Write or Edit Review
+    if (path.startsWith("/biz/")) {
+      if (yelpNavHandled) return;
+      const writeOrEditLink = document.querySelector('a[href*="/writeareview/"]');
+      if (writeOrEditLink) {
+        yelpNavHandled = true;
+        chrome.runtime.sendMessage({
+          type: "UPDATE_TASK_STATUS",
+          reviewId: activeTask.review.id,
+          target: "yelp",
+          status: "in_progress",
+          yelp_url: location.href.split("?")[0],
+        });
+        writeOrEditLink.click();
+      }
+      return;
+    }
+
+    // 3. Yelp Search page (/search): pick matching business
+    if (path.startsWith("/search")) {
+      if (yelpNavHandled) return;
+      const bizLinks = Array.from(
+        document.querySelectorAll('a[href*="/biz/"]:not([href*="hrid="])')
+      ).filter((a) => cleanText(a).length > 1 && a.querySelector("img") === null);
+
+      const scored = [];
+      const seenHrefs = new Set();
+      for (const link of bizLinks) {
+        const href = link.getAttribute("href")?.split("?")[0];
+        if (!href || seenHrefs.has(href)) continue;
+        seenHrefs.add(href);
+        const container = link.closest("li, [data-testid='serp-ia-card']") || link.parentElement;
+        const candName = cleanText(link).replace(/^\d+\.\s*/, "");
+        const candAddr = cleanText(container);
+        const score = GoogYelpShared.scorePlaceMatch(
+          activeTask.review.place_name,
+          activeTask.review.place_address,
+          candName,
+          candAddr
+        );
+        scored.push({ link, href, candName, score });
+      }
+      if (!scored.length) return;
+      scored.sort((a, b) => b.score - a.score);
+      const best = scored[0];
+      const second = scored[1];
+      const clearWinner =
+        best.score >= 0.72 ||
+        (scored.length === 1 && best.score >= 0.5) ||
+        (best.score >= 0.6 && (!second || best.score - second.score >= 0.2));
+
+      if (clearWinner) {
+        yelpNavHandled = true;
+        chrome.runtime.sendMessage({
+          type: "UPDATE_TASK_STATUS",
+          reviewId: activeTask.review.id,
+          target: "yelp",
+          status: "in_progress",
+          match_confidence: best.score,
+          yelp_url: new URL(best.href, location.origin).href,
+        });
+        best.link.click();
+      } else {
+        yelpNavHandled = true;
+        showToastBanner(
+          "Pick Matching Yelp Business",
+          `Multiple matches found for <strong>${activeTask.review.place_name}</strong>. Click the right place and I'll fill your review.`
+        );
+      }
+    }
+  }
+
+  // --- Outgoing Yelp -> Google Maps capture hooks ---
   function attachProfileButtons() {
     const items = extractProfileReviews();
     for (const { card, review } of items) {
@@ -240,7 +494,11 @@
       btn.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
-        chrome.runtime.sendMessage({ type: "START_CROSSPOST", review });
+        chrome.runtime.sendMessage({
+          type: "START_CROSSPOST",
+          target: "google",
+          review,
+        });
       });
       card.appendChild(btn);
     }
@@ -248,10 +506,11 @@
 
   function setupWriteReviewHooks() {
     if (!location.pathname.startsWith("/writeareview")) return;
+    if (activeTask && activeTask.target === "yelp") return;
 
     showToastBanner(
       "Ready to Cross-Post",
-      "Write your Yelp review, then click below (or post on Yelp to auto-save).",
+      "Write or edit your Yelp review, then cross-post to Google Maps (or post on Yelp to auto-sync).",
       [
         {
           label: "Cross-Post → Google Maps",
@@ -262,7 +521,11 @@
               alert("Please write your review text first.");
               return;
             }
-            chrome.runtime.sendMessage({ type: "START_CROSSPOST", review });
+            chrome.runtime.sendMessage({
+              type: "START_CROSSPOST",
+              target: "google",
+              review: { ...review, yelp_posted: true },
+            });
           },
         },
         {
@@ -273,7 +536,7 @@
               showToastBanner(
                 "Saved",
                 res?.synced
-                  ? "Saved to Extension & Local Hub."
+                  ? "Saved to Extension & Local Hub (marks Maps update needed if edited)."
                   : "Saved to Extension queue (Local Hub offline)."
               );
             });
@@ -282,17 +545,19 @@
       ]
     );
 
-    // Auto-capture when user clicks Yelp's Post button
     document.addEventListener(
       "click",
       (e) => {
         const btn = e.target.closest("button");
         if (!btn) return;
         const label = cleanText(btn).toLowerCase();
-        if (label === "post review" || label === "post") {
+        if (label === "post review" || label === "update review" || label === "post") {
           const review = extractWriteReviewPage();
           if (review.place_name && review.review_text) {
-            chrome.runtime.sendMessage({ type: "CAPTURE_REVIEW", review });
+            chrome.runtime.sendMessage({
+              type: "CAPTURE_REVIEW",
+              review: { ...review, yelp_posted: true },
+            });
           }
         }
       },
@@ -302,6 +567,7 @@
 
   function setupBizPageFloatingButton() {
     if (!location.pathname.startsWith("/biz/")) return;
+    if (activeTask && activeTask.target === "yelp") return;
     const ctx = extractBizPage();
     if (!ctx.place_name) return;
 
@@ -309,15 +575,16 @@
       ctx.place_name,
       ctx.review_text
         ? "Detected your Yelp review on this page."
-        : "Open the extension popup to paste or cross-post your review for this place.",
+        : "Open the extension popup to draft or sync a review for this place.",
       ctx.review_text
         ? [
             {
-              label: "Cross-Post → Google Maps",
+              label: "Sync / Update → Google Maps",
               primary: true,
               onClick: () => {
                 chrome.runtime.sendMessage({
                   type: "START_CROSSPOST",
+                  target: "google",
                   review: extractBizPage(),
                 });
               },
@@ -340,13 +607,30 @@
     return false;
   });
 
-  if (location.pathname.startsWith("/writeareview")) {
-    setupWriteReviewHooks();
-  } else if (location.pathname.includes("user_details")) {
-    attachProfileButtons();
-    const obs = new MutationObserver(() => attachProfileButtons());
-    obs.observe(document.body, { childList: true, subtree: true });
-  } else if (location.pathname.startsWith("/biz/")) {
-    setTimeout(setupBizPageFloatingButton, 900);
-  }
+  chrome.runtime.sendMessage({ type: "GET_TAB_TASK" }, (res) => {
+    if (!chrome.runtime.lastError && res?.task && res.task.target === "yelp") {
+      activeTask = res.task;
+      handleIncomingYelpTask();
+      const obs = new MutationObserver(() => handleIncomingYelpTask());
+      if (document.body) obs.observe(document.body, { childList: true, subtree: true });
+      const timer = setInterval(() => {
+        if (yelpWriteHandled) {
+          clearInterval(timer);
+          return;
+        }
+        handleIncomingYelpTask();
+      }, 800);
+      return;
+    }
+
+    if (location.pathname.startsWith("/writeareview")) {
+      setupWriteReviewHooks();
+    } else if (location.pathname.includes("user_details")) {
+      attachProfileButtons();
+      const obs = new MutationObserver(() => attachProfileButtons());
+      obs.observe(document.body, { childList: true, subtree: true });
+    } else if (location.pathname.startsWith("/biz/")) {
+      setTimeout(setupBizPageFloatingButton, 900);
+    }
+  });
 })();

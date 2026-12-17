@@ -94,8 +94,11 @@ class ReviewHubHandler(BaseHTTPRequestHandler):
 
         if path == "/api/reviews":
             status_filter = (query.get("status") or ["all"])[0]
+            platform_filter = (query.get("platform") or [""])[0]
             q_filter = (query.get("q") or [""])[0]
-            reviews = self.db.list_reviews(status=status_filter, query=q_filter)
+            reviews = self.db.list_reviews(
+                status=status_filter, query=q_filter, platform_filter=platform_filter
+            )
             self._send_json(
                 HTTPStatus.OK,
                 {"reviews": reviews, "stats": self.db.get_stats()},

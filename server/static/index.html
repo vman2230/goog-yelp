@@ -9,10 +9,10 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <div class="brand-badge">Y → G</div>
+      <div class="brand-badge">Y ⇄ G</div>
       <div>
         <h1>Goog-Yelp Review Hub</h1>
-        <p class="subtitle">Cross-post restaurant &amp; landmark reviews from Yelp to Google Maps</p>
+        <p class="subtitle">Bi-directional add &amp; update sync between Yelp and Google Maps</p>
       </div>
     </div>
 
@@ -37,31 +37,31 @@
   <main class="container">
     <section class="stats-grid" aria-label="Review counts">
       <div class="stat-card">
-        <span class="stat-label">Total Captured</span>
+        <span class="stat-label">Total Reviews</span>
         <strong id="stat-total" class="stat-value">0</strong>
       </div>
       <div class="stat-card">
-        <span class="stat-label">Pending</span>
-        <strong id="stat-pending" class="stat-value accent-amber">0</strong>
+        <span class="stat-label">Needs Google Maps</span>
+        <strong id="stat-needs-google" class="stat-value accent-amber">0</strong>
       </div>
       <div class="stat-card">
-        <span class="stat-label">Posted to Maps</span>
-        <strong id="stat-posted" class="stat-value accent-green">0</strong>
+        <span class="stat-label">Needs Yelp</span>
+        <strong id="stat-needs-yelp" class="stat-value accent-yelp">0</strong>
       </div>
       <div class="stat-card">
-        <span class="stat-label">Skipped / Failed</span>
-        <strong id="stat-other" class="stat-value accent-muted">0</strong>
+        <span class="stat-label">Synced Both</span>
+        <strong id="stat-synced-both" class="stat-value accent-green">0</strong>
       </div>
     </section>
 
     <section class="toolbar">
       <div class="filter-tabs" role="tablist">
-        <button class="tab active" data-status="all">All</button>
-        <button class="tab" data-status="pending">Pending</button>
-        <button class="tab" data-status="in_progress">In Progress</button>
-        <button class="tab" data-status="posted">Posted</button>
-        <button class="tab" data-status="skipped">Skipped</button>
-        <button class="tab" data-status="failed">Failed</button>
+        <button class="tab active" data-filter="all">All</button>
+        <button class="tab" data-filter="needs_google">Needs Google</button>
+        <button class="tab" data-filter="needs_yelp">Needs Yelp</button>
+        <button class="tab" data-filter="needs_update">Updates Needed</button>
+        <button class="tab" data-filter="synced_both">Synced Both</button>
+        <button class="tab" data-filter="skipped">Skipped</button>
       </div>
       <div class="search-wrap">
         <input id="search-input" type="search" placeholder="Search places, addresses, or review text…" />
@@ -103,9 +103,23 @@
           </select>
         </label>
       </div>
+      <div class="form-grid">
+        <label>
+          Source / Where already posted
+          <select id="form-source-platform">
+            <option value="hub">Draft in Hub (post to both)</option>
+            <option value="yelp">Already posted on Yelp</option>
+            <option value="google">Already posted on Google Maps</option>
+          </select>
+        </label>
+        <label>
+          Yelp URL (optional)
+          <input type="url" id="form-yelp-url" placeholder="https://www.yelp.com/biz/..." />
+        </label>
+      </div>
       <label class="full-width">
-        Yelp URL (optional)
-        <input type="url" id="form-yelp-url" placeholder="https://www.yelp.com/biz/..." />
+        Google Maps URL (optional)
+        <input type="url" id="form-google-url" placeholder="https://www.google.com/maps/place/..." />
       </label>
       <label class="full-width">
         Review Text *
