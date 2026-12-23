@@ -384,6 +384,48 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return;
     }
 
+    if (message.type === "FETCH_REVIEW_PHOTOS") {
+      const urls = Array.isArray(message.photos) ? message.photos : [];
+      const files = [];
+      for (let i = 0; i < urls.length; i += 1) {
+        const rawUrl = String(urls[i] || "").trim();
+        if (!rawUrl) continue;
+        try {
+          if (rawUrl.startsWith("data:")) {
+            const mime = rawUrl.slice(5).split(";")[0] || "image/jpeg";
+            files.push({ filename: `photo-${i + 1}.jpg`, mimeType: mime, dataUrl: rawUrl });
+            continue;
+          }
+          const fullUrl = rawUrl.startsWith("/") ? `${HUB_BASE}${rawUrl}` : rawUrl;
+          const resp = await fetch(fullUrl);
+          if (!resp.ok) continue;
+          const mimeType = resp.headers.get("Content-Type") || "image/jpeg";
+          const buf = await resp.arrayBuffer();
+          const bytes = new Uint8Array(buf);
+          let binary = "";
+          const chunk = 0x8000;
+          for (let j = 0; j < bytes.length; j += chunk) {
+            binary += String.fromCharCode(...bytes.subarray(j, j + chunk));
+          }
+          const ext = mimeType.includes("png")
+            ? "png"
+            : mimeType.includes("webp")
+              ? "webp"
+              : "jpg";
+          const namePart = fullUrl.split("/").pop()?.split("?")[0] || `photo-${i + 1}.${ext}`;
+          files.push({
+            filename: namePart.includes(".") ? namePart : `${namePart}.${ext}`,
+            mimeType,
+            dataUrl: `data:${mimeType};base64,${btoa(binary)}`,
+          });
+        } catch {
+          // Skip unreachable photo URLs without blocking review text fill.
+        }
+      }
+      sendResponse({ ok: true, files });
+      return;
+    }
+
     sendResponse({ ok: false, error: `Unknown message: ${message.type}` });
   })();
 

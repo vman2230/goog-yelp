@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import mimetypes
+import tempfile
 import urllib.parse
+import uuid
 from functools import partial
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,6 +23,18 @@ from .matcher import (
 from .qrcode import detect_lan_ip, qr_png, qr_svg
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+MAX_JSON_BYTES = 2_000_000
+MAX_UPLOAD_BYTES = 15_000_000
+ALLOWED_IMAGE_TYPES = {
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+    "image/heic": ".heic",
+    "image/heif": ".heif",
+}
+ALLOWED_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif"}
 
 
 class ReviewHubHandler(BaseHTTPRequestHandler):
@@ -27,8 +42,15 @@ class ReviewHubHandler(BaseHTTPRequestHandler):
 
     server_version = "GoogYelpHub/1.0"
 
-    def __init__(self, *args: Any, db: ReviewDatabase, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        *args: Any,
+        db: ReviewDatabase,
+        uploads_dir: Path,
+        **kwargs: Any,
+    ) -> None:
         self.db = db
+        self.uploads_dir = uploads_dir
         super().__init__(*args, **kwargs)
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
@@ -51,7 +73,7 @@ class ReviewHubHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _read_json_body(self) -> dict[str, Any]:
+    def _read_json_body(self, max_bytes: int = MAX_JSON_BYTES) -> dict[str, Any]:
         length_raw = self.headers.get("Content-Length", "0")
         try:
             length = int(length_raw)
@@ -59,7 +81,7 @@ class ReviewHubHandler(BaseHTTPRequestHandler):
             raise ValueError("Invalid Content-Length") from exc
         if length <= 0:
             return {}
-        if length > 2_000_000:
+        if length > max_bytes:
             raise ValueError("Payload too large")
         raw = self.rfile.read(length).decode("utf-8")
         try:
@@ -69,6 +91,74 @@ class ReviewHubHandler(BaseHTTPRequestHandler):
         if not isinstance(parsed, dict):
             raise ValueError("JSON body must be an object")
         return parsed
+
+    def _safe_upload_path(self, filename: str) -> Path | None:
+        clean = urllib.parse.unquote(filename).strip()
+        if (
+            not clean
+            or "/" in clean
+            or "\\" in clean
+            or ".." in clean
+            or clean.startswith(".")
+        ):
+            return None
+        base = self.uploads_dir.resolve()
+        candidate = (base / clean).resolve()
+        if candidate.parent != base:
+            return None
+        return candidate
+
+    def _decode_photo_upload(self) -> tuple[bytes, str]:
+        content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if content_type.startswith("image/"):
+            ext = ALLOWED_IMAGE_TYPES.get(content_type)
+            if not ext:
+                raise ValueError(f"Unsupported image type: {content_type}")
+            length_raw = self.headers.get("Content-Length", "0")
+            try:
+                length = int(length_raw)
+            except ValueError as exc:
+                raise ValueError("Invalid Content-Length") from exc
+            if length <= 0:
+                raise ValueError("Empty image payload")
+            if length > MAX_UPLOAD_BYTES:
+                raise ValueError("Photo exceeds 15 MB limit")
+            return self.rfile.read(length), ext
+
+        body = self._read_json_body(max_bytes=MAX_UPLOAD_BYTES + 5_000_000)
+        data_url = str(body.get("data_url") or "").strip()
+        orig_name = str(body.get("filename") or "").strip()
+        if not data_url:
+            raise ValueError("data_url is required")
+
+        ext = ""
+        b64_payload = data_url
+        if data_url.startswith("data:"):
+            if "," not in data_url:
+                raise ValueError("Invalid data_url format")
+            header, b64_payload = data_url.split(",", 1)
+            mime = header[5:].split(";")[0].strip().lower()
+            if mime and mime != "application/octet-stream":
+                ext = ALLOWED_IMAGE_TYPES.get(mime, "")
+                if not ext:
+                    raise ValueError(f"Unsupported image type: {mime}")
+
+        if not ext and orig_name:
+            suffix = Path(orig_name).suffix.lower()
+            if suffix in ALLOWED_IMAGE_EXTS:
+                ext = ".jpg" if suffix == ".jpeg" else suffix
+        if not ext:
+            ext = ".jpg"
+
+        try:
+            raw_bytes = base64.b64decode(b64_payload, validate=True)
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError("Invalid base64 image data") from exc
+        if not raw_bytes:
+            raise ValueError("Uploaded image is empty")
+        if len(raw_bytes) > MAX_UPLOAD_BYTES:
+            raise ValueError("Photo exceeds 15 MB limit")
+        return raw_bytes, ext
 
     def do_OPTIONS(self) -> None:  # noqa: N802
         self.send_response(HTTPStatus.NO_CONTENT)
@@ -156,11 +246,49 @@ class ReviewHubHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, {"reviews": reviews})
             return
 
+        if path.startswith("/api/photos/"):
+            filename = path[len("/api/photos/") :]
+            candidate = self._safe_upload_path(filename)
+            if not candidate or not candidate.is_file():
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Photo not found"})
+                return
+            content_type, _ = mimetypes.guess_type(str(candidate))
+            data = candidate.read_bytes()
+            self.send_response(HTTPStatus.OK)
+            self._send_cors_headers()
+            self.send_header("Content-Type", content_type or "application/octet-stream")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
         self._serve_static(path)
 
     def do_POST(self) -> None:  # noqa: N802
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
+
+        if path == "/api/photos":
+            try:
+                raw_bytes, ext = self._decode_photo_upload()
+            except ValueError as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+            self.uploads_dir.mkdir(parents=True, exist_ok=True)
+            saved_name = f"{uuid.uuid4().hex}{ext}"
+            (self.uploads_dir / saved_name).write_bytes(raw_bytes)
+            self._send_json(
+                HTTPStatus.CREATED,
+                {
+                    "photo": {
+                        "url": f"/api/photos/{saved_name}",
+                        "filename": saved_name,
+                        "size": len(raw_bytes),
+                    }
+                },
+            )
+            return
 
         try:
             body = self._read_json_body()
@@ -304,11 +432,30 @@ class ReviewHubHandler(BaseHTTPRequestHandler):
 
         if path.startswith("/api/reviews/"):
             review_id = path[len("/api/reviews/") :].strip("/")
+            existing = self.db.get_review(review_id)
             deleted = self.db.delete_review(review_id)
             if not deleted:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Review not found"})
                 return
+            if existing:
+                for photo_url in existing.get("photos") or []:
+                    if isinstance(photo_url, str) and photo_url.startswith("/api/photos/"):
+                        candidate = self._safe_upload_path(
+                            photo_url[len("/api/photos/") :]
+                        )
+                        if candidate and candidate.is_file():
+                            candidate.unlink(missing_ok=True)
             self._send_json(HTTPStatus.OK, {"deleted": True, "id": review_id})
+            return
+
+        if path.startswith("/api/photos/"):
+            filename = path[len("/api/photos/") :]
+            candidate = self._safe_upload_path(filename)
+            if not candidate or not candidate.is_file():
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Photo not found"})
+                return
+            candidate.unlink()
+            self._send_json(HTTPStatus.OK, {"deleted": True, "filename": candidate.name})
             return
 
         self._send_json(HTTPStatus.NOT_FOUND, {"error": "Unknown endpoint"})
@@ -335,5 +482,10 @@ def create_server(
 ) -> ThreadingHTTPServer:
     """Create a configured ThreadingHTTPServer instance."""
     db = ReviewDatabase(db_path)
-    handler_cls = partial(ReviewHubHandler, db=db)
+    if str(db_path) == ":memory:":
+        uploads_dir = Path(tempfile.mkdtemp(prefix="goog-yelp-uploads-"))
+    else:
+        uploads_dir = Path(db_path).resolve().parent / "uploads"
+    uploads_dir.mkdir(parents=True, exist_ok=True)
+    handler_cls = partial(ReviewHubHandler, db=db, uploads_dir=uploads_dir)
     return ThreadingHTTPServer((host, port), handler_cls)

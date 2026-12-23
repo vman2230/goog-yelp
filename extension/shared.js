@@ -112,6 +112,59 @@
     return `${Number(rating) || 0}::${String(reviewText || "").replace(/\s+/g, " ").trim()}`;
   }
 
+  function dataUrlToFile(dataUrl, filename, mimeType) {
+    const parts = String(dataUrl || "").split(",");
+    const bstr = atob(parts[1] || "");
+    const u8 = new Uint8Array(bstr.length);
+    for (let i = 0; i < bstr.length; i += 1) {
+      u8[i] = bstr.charCodeAt(i);
+    }
+    return new File([u8], filename || "photo.jpg", {
+      type: mimeType || "image/jpeg",
+      lastModified: Date.now(),
+    });
+  }
+
+  async function attachReviewPhotos(photos, findInputFn) {
+    if (!Array.isArray(photos) || !photos.length) {
+      return { attachedCount: 0, totalCount: 0 };
+    }
+    if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) {
+      return { attachedCount: 0, totalCount: photos.length };
+    }
+    const resp = await chrome.runtime.sendMessage({
+      type: "FETCH_REVIEW_PHOTOS",
+      photos,
+    });
+    const fetched = resp?.ok && Array.isArray(resp.files) ? resp.files : [];
+    if (!fetched.length) {
+      return { attachedCount: 0, totalCount: photos.length };
+    }
+
+    const locateInput = () =>
+      (typeof findInputFn === "function" ? findInputFn() : null) ||
+      document.querySelector('input[type="file"][accept*="image"]') ||
+      document.querySelector('input[type="file"]');
+
+    let fileInput = locateInput();
+    if (!fileInput) {
+      await new Promise((r) => setTimeout(r, 700));
+      fileInput = locateInput();
+    }
+    if (!fileInput || typeof DataTransfer === "undefined") {
+      return { attachedCount: 0, totalCount: fetched.length };
+    }
+
+    const dt = new DataTransfer();
+    for (const item of fetched) {
+      dt.items.add(dataUrlToFile(item.dataUrl, item.filename, item.mimeType));
+    }
+    fileInput.files = dt.files;
+    fileInput.dispatchEvent(new Event("input", { bubbles: true }));
+    fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+    return { attachedCount: dt.files.length, totalCount: fetched.length };
+  }
+
   root.GoogYelpShared = {
     normalizeText,
     scorePlaceMatch,
@@ -119,5 +172,6 @@
     buildYelpSearchUrl,
     computeDedupeKey,
     computeContentSignature,
+    attachReviewPhotos,
   };
 })(typeof globalThis !== "undefined" ? globalThis : self);

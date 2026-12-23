@@ -5,6 +5,7 @@ const state = {
   activeFilter: "all",
   searchQuery: "",
   extensionConnected: false,
+  modalPhotos: [],
 };
 
 const els = {
@@ -165,6 +166,15 @@ function renderReviews() {
       const errorLine = r.last_error
         ? `<div class="review-meta" style="color:#fca5a5;">Last note: ${escapeHtml(r.last_error)}</div>`
         : "";
+      const photosRow =
+        Array.isArray(r.photos) && r.photos.length
+          ? `<div class="review-photos">${r.photos
+              .map(
+                (url) =>
+                  `<img class="review-photo-thumb" src="${escapeHtml(url)}" alt="Review photo" loading="lazy" data-action="view-photo" data-url="${escapeHtml(url)}" />`
+              )
+              .join("")}</div>`
+          : "";
 
       const googleBtnLabel = platformActionLabel("Google Maps", gStatus);
       const yelpBtnLabel = platformActionLabel("Yelp", yStatus);
@@ -188,6 +198,7 @@ function renderReviews() {
 
           <div class="stars" aria-label="${r.rating} out of 5 stars">${renderStars(r.rating)}</div>
           <p class="review-body">${escapeHtml(r.review_text)}</p>
+          ${photosRow}
           ${errorLine}
 
           <div class="review-meta">
@@ -261,6 +272,59 @@ function updateQrModal(urlOverride) {
   qrDownload.href = `/api/qr.png?url=${encoded}`;
 }
 
+function renderModalPhotos() {
+  const grid = document.getElementById("form-photos-preview");
+  if (!state.modalPhotos.length) {
+    grid.innerHTML = "";
+    return;
+  }
+  grid.innerHTML = state.modalPhotos
+    .map(
+      (url, idx) => `
+      <div class="photo-thumb-wrap">
+        <img src="${escapeHtml(url)}" alt="Uploaded photo ${idx + 1}" />
+        <button type="button" class="photo-remove-btn" data-remove-photo="${idx}" title="Remove photo">✕</button>
+      </div>
+    `
+    )
+    .join("");
+}
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function uploadPhotoFiles(fileList) {
+  const files = Array.from(fileList || []).filter((f) => f && f.type.startsWith("image/"));
+  if (!files.length) return;
+  const statusEl = document.getElementById("photo-upload-status");
+  statusEl.textContent = `Uploading ${files.length} photo${files.length > 1 ? "s" : ""}…`;
+  statusEl.classList.remove("hidden");
+  try {
+    for (const file of files) {
+      const dataUrl = await readFileAsDataUrl(file);
+      const res = await api("/api/photos", {
+        method: "POST",
+        body: JSON.stringify({ filename: file.name, data_url: dataUrl }),
+      });
+      if (res.photo?.url) {
+        state.modalPhotos.push(res.photo.url);
+        renderModalPhotos();
+      }
+    }
+    showToast(`Uploaded ${files.length} photo${files.length > 1 ? "s" : ""}.`);
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    statusEl.classList.add("hidden");
+  }
+}
+
 function openReviewModal(review = null) {
   document.getElementById("review-modal-title").textContent = review
     ? "Edit / Update Review (syncs updates to both platforms)"
@@ -278,6 +342,9 @@ function openReviewModal(review = null) {
     ? review.google_maps_url || ""
     : "";
   document.getElementById("form-review-text").value = review ? review.review_text : "";
+  state.modalPhotos = Array.isArray(review?.photos) ? [...review.photos] : [];
+  document.getElementById("form-photo-input").value = "";
+  renderModalPhotos();
   els.reviewModal.showModal();
 }
 
@@ -382,6 +449,22 @@ els.globalMode.addEventListener("change", async (e) => {
 });
 
 document.getElementById("btn-new-review").addEventListener("click", () => openReviewModal());
+document.getElementById("btn-add-photos").addEventListener("click", () => {
+  document.getElementById("form-photo-input").click();
+});
+document.getElementById("form-photo-input").addEventListener("change", (e) => {
+  uploadPhotoFiles(e.target.files);
+  e.target.value = "";
+});
+document.getElementById("form-photos-preview").addEventListener("click", (e) => {
+  const removeBtn = e.target.closest("button[data-remove-photo]");
+  if (!removeBtn) return;
+  const idx = Number(removeBtn.dataset.removePhoto);
+  if (Number.isInteger(idx) && idx >= 0 && idx < state.modalPhotos.length) {
+    state.modalPhotos.splice(idx, 1);
+    renderModalPhotos();
+  }
+});
 document.getElementById("btn-mobile-guide").addEventListener("click", () => {
   updateQrModal(state.lanUrl || window.location.origin);
   document.getElementById("mobile-modal").showModal();
@@ -426,6 +509,7 @@ els.reviewForm.addEventListener("submit", async (e) => {
     yelp_url: document.getElementById("form-yelp-url").value.trim(),
     google_maps_url: document.getElementById("form-google-url").value.trim(),
     review_text: document.getElementById("form-review-text").value.trim(),
+    photos: state.modalPhotos,
   };
 
   if (id) {
@@ -459,6 +543,16 @@ els.settingsForm.addEventListener("submit", async (e) => {
 });
 
 els.reviewsList.addEventListener("click", async (e) => {
+  const photoThumb = e.target.closest('[data-action="view-photo"]');
+  if (photoThumb) {
+    const url = photoThumb.dataset.url;
+    if (url) {
+      document.getElementById("photo-lightbox-img").src = url;
+      document.getElementById("btn-photo-download").href = url;
+      document.getElementById("photo-modal").showModal();
+    }
+    return;
+  }
   const btn = e.target.closest("button[data-action]");
   if (!btn) return;
   const card = btn.closest(".review-card");

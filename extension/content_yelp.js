@@ -326,6 +326,10 @@
       const starSelected = selectYelpRating(activeTask.review.rating || 5);
       setNativeTextareaValue(textarea, activeTask.review.review_text || "");
 
+      if (Array.isArray(activeTask.review.photos) && activeTask.review.photos.length) {
+        GoogYelpShared.attachReviewPhotos(activeTask.review.photos).catch(() => {});
+      }
+
       setTimeout(() => {
         const submitBtn = findYelpSubmitButton();
         if (submitBtn) {

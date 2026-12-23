@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import base64
 import json
 import tempfile
 import threading
 import unittest
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -87,6 +89,61 @@ class TestHubApi(unittest.TestCase):
         status, deleted = self._request("DELETE", f"/api/reviews/{review_id}")
         self.assertEqual(status, 200)
         self.assertTrue(deleted["deleted"])
+
+    def test_photo_upload_lifecycle(self) -> None:
+        png_bytes = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        )
+        data_url = f"data:image/png;base64,{base64.b64encode(png_bytes).decode('ascii')}"
+
+        status, uploaded = self._request(
+            "POST",
+            "/api/photos",
+            {"filename": "test.png", "data_url": data_url},
+        )
+        self.assertEqual(status, 201)
+        photo_url = uploaded["photo"]["url"]
+        self.assertTrue(photo_url.startswith("/api/photos/"))
+        self.assertTrue(photo_url.endswith(".png"))
+
+        with urllib.request.urlopen(
+            f"http://127.0.0.1:{self.port}{photo_url}", timeout=5
+        ) as photo_resp:
+            self.assertEqual(photo_resp.status, 200)
+            self.assertEqual(photo_resp.read(), png_bytes)
+
+        status, created = self._request(
+            "POST",
+            "/api/reviews",
+            {
+                "place_name": "Photo Cafe",
+                "rating": 5,
+                "review_text": "Great latte art!",
+                "photos": [photo_url],
+            },
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(created["review"]["photos"], [photo_url])
+        review_id = created["review"]["id"]
+
+        # Deleting the review should also clean up its local uploaded photo.
+        status, deleted = self._request("DELETE", f"/api/reviews/{review_id}")
+        self.assertEqual(status, 200)
+        self.assertTrue(deleted["deleted"])
+
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(
+                f"http://127.0.0.1:{self.port}{photo_url}", timeout=5
+            )
+        self.assertEqual(ctx.exception.code, 404)
+
+        # Path traversal should be rejected with 404.
+        with self.assertRaises(urllib.error.HTTPError) as trav_ctx:
+            urllib.request.urlopen(
+                f"http://127.0.0.1:{self.port}/api/photos/..%2Fapi_test.db",
+                timeout=5,
+            )
+        self.assertEqual(trav_ctx.exception.code, 404)
 
 
 if __name__ == "__main__":

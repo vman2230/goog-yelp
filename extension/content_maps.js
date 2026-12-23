@@ -150,6 +150,10 @@
     setNativeTextareaValue(composer.textarea, task.review.review_text || "");
     composerHandled = true;
 
+    if (Array.isArray(task.review.photos) && task.review.photos.length) {
+      GoogYelpShared.attachReviewPhotos(task.review.photos).catch(() => {});
+    }
+
     setTimeout(() => {
       const postBtn = findPostButton();
       if (postBtn) {
